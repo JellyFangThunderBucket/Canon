@@ -160,10 +160,14 @@ final class NotebookTests: XCTestCase {
         XCTAssertGreaterThan(newFolder.frame.minX, app.frame.minX)
         XCTAssertGreaterThan(app.staticTexts["Notebook"].frame.minY, toolbarBottom)
         record("Notebook floating")
-        app.buttons["Recent notes"].tap()
-        XCTAssertTrue(app.buttons["noteRow-Untitled"].waitForExistence(timeout: 5))
+        let recent = app.buttons["Recent notes"]
+        let recentBottom = recent.frame.maxY
+        recent.tap()
+        let noteRow = app.buttons["noteRow-Untitled"]
+        XCTAssertTrue(noteRow.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["All notes"].exists)
-        XCTAssertGreaterThan(app.buttons["noteRow-Untitled"].frame.minX, newFolder.frame.minX)
+        XCTAssertGreaterThan(noteRow.frame.minX, newFolder.frame.minX)
+        XCTAssertLessThan(noteRow.frame.minY, recentBottom + 44)
         record("Notebook submenu")
         app.buttons["closeDrawer"].tap()
 

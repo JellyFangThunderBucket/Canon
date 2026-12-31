@@ -206,7 +206,7 @@ struct Notebook: View {
                         submenuContent(submenu)
                     }
                     .frame(width: childWidth)
-                    .frame(maxHeight: max(1, size.height - y - inset))
+                    .frame(maxHeight: max(1, size.height - y - inset), alignment: .top)
                     .padding(.leading, x)
                     .padding(.top, y)
                     .accessibilityElement(children: .contain)
