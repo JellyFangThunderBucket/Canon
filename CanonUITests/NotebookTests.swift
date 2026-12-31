@@ -122,10 +122,11 @@ final class NotebookTests: XCTestCase {
         let continueTyping = app.buttons["Continue"]
         if continueTyping.waitForExistence(timeout: 2) { continueTyping.tap() }
         app.buttons["formatText"].tap()
-        XCTAssertTrue(app.buttons["format-bold"].waitForExistence(timeout: 8))
-        app.buttons["format-bold"].tap()
+        XCTAssertTrue(app.buttons["Inline"].waitForExistence(timeout: 8))
+        app.buttons["Inline"].tap()
+        app.buttons["Bold"].tap()
         prose.typeText("Draft")
-        XCTAssertEqual(prose.value as? String, "**Draft**")
+        XCTAssertEqual(prose.value as? String, "Draft")
         app.buttons["insertCodeBlock"].tap()
         XCTAssertTrue(app.textViews["codeEditor"].waitForExistence(timeout: 5))
         app.textViews["codeEditor"].typeText(XCUIKeyboardKey.delete.rawValue)
@@ -138,6 +139,43 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(prose.waitForExistence(timeout: 5))
     }
 
+
+
+    func testCompactDrawersAndSourceRoundTrip() {
+        let app = XCUIApplication()
+        app.launchEnvironment["CANON_TEST_NOTE_ID"] = UUID().uuidString
+        app.launchEnvironment["CANON_TEST_LEGACY_MARKDOWN"] = "<u>Underlined</u> and **bold**"
+        app.launch()
+        let prose = app.textViews["proseEditor"]
+        XCTAssertTrue(prose.waitForExistence(timeout: 8))
+        XCTAssertEqual(prose.value as? String, "Underlined and bold")
+        app.buttons["notebookDrawer"].tap()
+        let newFolder = app.buttons["New folder"]
+        XCTAssertTrue(newFolder.waitForExistence(timeout: 5))
+        XCTAssertTrue((250...280).contains(newFolder.frame.width))
+        XCTAssertLessThan(newFolder.frame.maxY, app.frame.maxY * 0.70)
+        record("Notebook compact")
+        app.buttons["closeDrawer"].tap()
+
+        app.buttons["actionsDrawer"].tap()
+        XCTAssertTrue(app.buttons["Rename note"].waitForExistence(timeout: 5))
+        XCTAssertTrue((250...280).contains(app.buttons["Rename note"].frame.width))
+        record("Actions compact")
+        app.buttons["Markdown source"].tap()
+        let source = app.textViews["markdownSource"]
+        XCTAssertTrue(source.waitForExistence(timeout: 5))
+        XCTAssertEqual(source.value as? String, "<u>Underlined</u> and **bold**")
+        app.buttons["saveMarkdownSource"].tap()
+        XCTAssertTrue(prose.waitForExistence(timeout: 5))
+        XCTAssertEqual(prose.value as? String, "Underlined and bold")
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        app.buttons["actionsDrawer"].tap()
+        XCTAssertTrue(app.buttons["Rename note"].waitForExistence(timeout: 5))
+        XCTAssertTrue((250...280).contains(app.buttons["Rename note"].frame.width))
+        app.buttons["closeDrawer"].tap()
+    }
     private func record(_ name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name

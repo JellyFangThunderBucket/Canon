@@ -16,6 +16,13 @@
         000000000000000000000071 /* NotebookViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000081; };
         000000000000000000000072 /* NotebookSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000082; };
         000000000000000000000073 /* NoteFormatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000083; };
+        000000000000000000000074 /* ProseMarkup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000084; };
+        000000000000000000000090 /* ProseMarkup.swift in UI test Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000084; };
+        000000000000000000000091 /* Ink.swift in UI test Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000024; };
+        000000000000000000000092 /* NoteFormatting.swift in UI test Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000083; };
+        000000000000000000000093 /* NotebookData.swift in UI test Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000080; };
+        000000000000000000000094 /* MarkdownNote.swift in UI test Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000023; };
+        000000000000000000000095 /* FormattingRenderingTests.swift in UI test Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000085; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -42,12 +49,14 @@
         000000000000000000000081 /* NotebookViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookViews.swift; sourceTree = "<group>"; };
         000000000000000000000082 /* NotebookSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotebookSettings.swift; sourceTree = "<group>"; };
         000000000000000000000083 /* NoteFormatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteFormatting.swift; sourceTree = "<group>"; };
+        000000000000000000000084 /* ProseMarkup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProseMarkup.swift; sourceTree = "<group>"; };
+        000000000000000000000085 /* FormattingRenderingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FormattingRenderingTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
         000000000000000000000004 = {isa = PBXGroup; children = (000000000000000000000005, 000000000000000000000006, 000000000000000000000007); sourceTree = "<group>"; };
-        000000000000000000000005 /* Canon */ = {isa = PBXGroup; children = (000000000000000000000021, 000000000000000000000022, 000000000000000000000023, 000000000000000000000024, 000000000000000000000025, 000000000000000000000080, 000000000000000000000081, 000000000000000000000082, 000000000000000000000083, 000000000000000000000029); path = Canon; sourceTree = "<group>"; };
-        000000000000000000000006 /* CanonUITests */ = {isa = PBXGroup; children = (000000000000000000000026); path = CanonUITests; sourceTree = "<group>"; };
+        000000000000000000000005 /* Canon */ = {isa = PBXGroup; children = (000000000000000000000021, 000000000000000000000022, 000000000000000000000023, 000000000000000000000024, 000000000000000000000025, 000000000000000000000080, 000000000000000000000081, 000000000000000000000082, 000000000000000000000083, 000000000000000000000084, 000000000000000000000029); path = Canon; sourceTree = "<group>"; };
+        000000000000000000000006 /* CanonUITests */ = {isa = PBXGroup; children = (000000000000000000000026, 000000000000000000000085); path = CanonUITests; sourceTree = "<group>"; };
         000000000000000000000007 /* Products */ = {isa = PBXGroup; children = (000000000000000000000027, 000000000000000000000028); name = Products; sourceTree = "<group>"; };
 /* End PBXGroup section */
 
@@ -101,10 +110,10 @@
 /* End PBXProject section */
 
         000000000000000000000032 = {isa = PBXTargetDependency; target = 000000000000000000000002; targetProxy = 000000000000000000000031; };
-        000000000000000000000041 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000011, 000000000000000000000012, 000000000000000000000013, 000000000000000000000070, 000000000000000000000071, 000000000000000000000072, 000000000000000000000073, 000000000000000000000014); runOnlyForDeploymentPostprocessing = 0; };
+        000000000000000000000041 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000011, 000000000000000000000012, 000000000000000000000013, 000000000000000000000070, 000000000000000000000071, 000000000000000000000072, 000000000000000000000073, 000000000000000000000074, 000000000000000000000014); runOnlyForDeploymentPostprocessing = 0; };
         000000000000000000000042 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
         000000000000000000000043 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000015); runOnlyForDeploymentPostprocessing = 0; };
-        000000000000000000000044 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000016); runOnlyForDeploymentPostprocessing = 0; };
+        000000000000000000000044 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000090, 000000000000000000000091, 000000000000000000000092, 000000000000000000000093, 000000000000000000000094, 000000000000000000000095, 000000000000000000000016); runOnlyForDeploymentPostprocessing = 0; };
         000000000000000000000045 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
         000000000000000000000046 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 
@@ -143,10 +152,10 @@
             isa = XCBuildConfiguration;
             buildSettings = {
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-                CURRENT_PROJECT_VERSION = 2;
+                CURRENT_PROJECT_VERSION = 3;
                 INFOPLIST_FILE = Canon/Info.plist;
                 LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-                MARKETING_VERSION = 0.1.1;
+                MARKETING_VERSION = 0.1.2;
                 PRODUCT_BUNDLE_IDENTIFIER = com.jellyfangthunderbucket.canon;
                 PRODUCT_NAME = "$(TARGET_NAME)";
                 SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -158,10 +167,10 @@
             isa = XCBuildConfiguration;
             buildSettings = {
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-                CURRENT_PROJECT_VERSION = 2;
+                CURRENT_PROJECT_VERSION = 3;
                 INFOPLIST_FILE = Canon/Info.plist;
                 LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-                MARKETING_VERSION = 0.1.1;
+                MARKETING_VERSION = 0.1.2;
                 PRODUCT_BUNDLE_IDENTIFIER = com.jellyfangthunderbucket.canon;
                 PRODUCT_NAME = "$(TARGET_NAME)";
                 SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

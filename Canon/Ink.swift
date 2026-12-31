@@ -89,110 +89,59 @@ enum Ink {
     }
 }
 
-struct ProseInk {
-    let attributed: NSAttributedString
-    let hidden: [NSRange]
-
-    func sourceOffset(forDisplayOffset offset: Int) -> Int {
-        var raw = min(max(0, offset), attributed.length)
-        for range in hidden where range.location <= raw { raw += range.length }
-        return raw
+enum ProseInk {
+    static func inline(_ styles: Set<NoteFormatting>, settings: EditorSettings,
+                       base: UIFont? = nil) -> [NSAttributedString.Key: Any] {
+        let font = styles.contains(.inlineCode) ? Ink.code(settings) : (base ?? Ink.body(settings))
+        var traits = font.fontDescriptor.symbolicTraits
+        if styles.contains(.bold) { traits.insert(.traitBold) }
+        if styles.contains(.italic) { traits.insert(.traitItalic) }
+        let descriptor = font.fontDescriptor.withSymbolicTraits(traits)
+        var attributes: [NSAttributedString.Key: Any] = [
+            .font: descriptor.map { UIFont(descriptor: $0, size: font.pointSize) } ?? font,
+            .foregroundColor: Ink.text
+        ]
+        if styles.contains(.underline) { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+        if styles.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+        if styles.contains(.inlineCode) { attributes[.backgroundColor] = Ink.codePaper }
+        return attributes
     }
 
-    private static let inline = try! NSRegularExpression(
-        pattern: #"(?<code>(?<ticks>`+)(?!`)[^`\r\n].*?\k<ticks>(?!`))|(?<strong>\*\*[^*\r\n]+\*\*|__[^_\r\n]+__)|(?<strike>~~[^~\r\n]+~~)|(?<underline><u>[^\r\n]+?</u>)|(?<emphasis>\*[^*\r\n]+\*|(?<!\w)_[^_\r\n]+_(?!\w))"#
-    )
-
-    static func render(_ source: String, editing: Bool, settings: EditorSettings,
-                       hideTrailingBreak: Bool = false) -> ProseInk {
+    static func render(_ projection: ProseMarkup, settings: EditorSettings,
+                       hideTrailingBreak: Bool = false) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 4
-        let result = NSMutableAttributedString(string: source, attributes: [
+        let result = NSMutableAttributedString(string: projection.text, attributes: [
             .font: Ink.body(settings), .foregroundColor: Ink.text, .paragraphStyle: paragraph
         ])
-        let full = NSRange(location: 0, length: result.length)
-        let raw = source as NSString
-        var hidden: [NSRange] = []
 
-        func mark(_ range: NSRange) {
-            if editing { result.addAttribute(.foregroundColor, value: Ink.markup, range: range) }
-            else { hidden.append(range) }
-        }
-
-        raw.enumerateSubstrings(in: full, options: [.byLines, .substringNotRequired]) { _, line, enclosing, _ in
-            let value = raw.substring(with: line)
-            if let marker = value.range(of: #"^#{1,6}[ \t]+"#, options: .regularExpression) {
-                let count = value.prefix(while: { $0 == "#" }).count
-                let size = settings.textSize + (count == 1 ? 9 : count == 2 ? 5 : 2)
-                let heading = UIFontMetrics(forTextStyle: .title2).scaledFont(for: .systemFont(ofSize: size, weight: .semibold))
-                result.addAttribute(.font, value: heading, range: line)
-                mark(NSRange(location: line.location, length: value[marker].utf16.count))
-            } else if let marker = value.range(of: NoteFormatting.linePrefix, options: .regularExpression) {
-                let prefix = String(value[marker])
+        for line in projection.lines where line.display.length > 0 {
+            var base = Ink.body(settings)
+            switch line.format {
+            case .title, .heading, .subheading:
+                let increase: Double = line.format == .title ? 9 : line.format == .heading ? 5 : 2
+                let font = UIFont.systemFont(ofSize: settings.textSize + increase, weight: .semibold)
+                base = UIFontMetrics(forTextStyle: .title2).scaledFont(for: font)
+                result.addAttribute(.font, value: base, range: line.display)
+            case .blockquote, .bulletedList, .numberedList, .checklist:
                 let list = paragraph.mutableCopy() as! NSMutableParagraphStyle
-                list.firstLineHeadIndent = 5
+                list.firstLineHeadIndent = 3
                 list.headIndent = 25
-                result.addAttribute(.paragraphStyle, value: list, range: enclosing)
-                if prefix.hasPrefix(">") {
-                    result.addAttribute(.foregroundColor, value: Ink.markup, range: line)
+                result.addAttribute(.paragraphStyle, value: list, range: line.display)
+            default: break
+            }
+            for run in line.runs {
+                if run.decoration {
+                    result.addAttribute(.foregroundColor, value: Ink.markup, range: run.display)
+                } else {
+                    result.addAttributes(inline(run.styles, settings: settings, base: base), range: run.display)
                 }
-                if !editing {
-                    let replacement: String?
-                    if prefix.hasPrefix(">") { replacement = "│ " }
-                    else if prefix.contains("[ ]") { replacement = "☐ " }
-                    else if prefix.lowercased().contains("[x]") { replacement = "☑ " }
-                    else if prefix.first.map({ "-+*".contains($0) }) == true { replacement = "• " }
-                    else { replacement = nil }
-                    if let replacement {
-                        let width = prefix.utf16.count
-                        let visible = String(replacement.prefix(width))
-                        result.replaceCharacters(in: NSRange(location: line.location, length: visible.utf16.count),
-                                                 with: visible)
-                        if width > visible.utf16.count {
-                            hidden.append(NSRange(location: line.location + visible.utf16.count,
-                                                  length: width - visible.utf16.count))
-                        }
-                    }
-                }
-            } else if value.range(of: #"^---[ \t]*$"#, options: .regularExpression) != nil && !editing {
-                result.replaceCharacters(in: NSRange(location: line.location, length: 3), with: "───")
-                result.addAttribute(.foregroundColor, value: Ink.markup, range: line)
             }
         }
-
-        for match in inline.matches(in: source, range: full) {
-            // Line markers and inline delimiters can overlap on incomplete Markdown.
-            guard !hidden.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) else { continue }
-            let code = match.range(withName: "code").location != NSNotFound
-            let strong = match.range(withName: "strong").location != NSNotFound
-            let strike = match.range(withName: "strike").location != NSNotFound
-            let underline = match.range(withName: "underline").location != NSNotFound
-            let left = underline ? 3 : strong || strike ? 2 : code ? match.range(withName: "ticks").length : 1
-            let right = underline ? 4 : left
-            guard match.range.length > left + right else { continue }
-            let inner = NSRange(location: match.range.location + left, length: match.range.length - left - right)
-            let inherited = result.attribute(.font, at: inner.location, effectiveRange: nil) as? UIFont ?? Ink.body(settings)
-            if code {
-                result.addAttributes([.font: Ink.code(settings), .backgroundColor: Ink.codePaper], range: inner)
-            } else if underline || strike {
-                result.addAttribute(underline ? .underlineStyle : .strikethroughStyle,
-                                    value: NSUnderlineStyle.single.rawValue, range: inner)
-            } else {
-                let trait: UIFontDescriptor.SymbolicTraits = strong ? .traitBold : .traitItalic
-                if let descriptor = inherited.fontDescriptor.withSymbolicTraits(inherited.fontDescriptor.symbolicTraits.union(trait)) {
-                    result.addAttribute(.font, value: UIFont(descriptor: descriptor, size: inherited.pointSize), range: inner)
-                }
-            }
-            mark(NSRange(location: match.range.location, length: left))
-            mark(NSRange(location: NSMaxRange(inner), length: right))
-        }
-
-        if !editing, hideTrailingBreak, let ending = source.last, ending.isNewline {
+        if hideTrailingBreak, let ending = projection.text.last, ending.isNewline {
             let length = String(ending).utf16.count
             result.deleteCharacters(in: NSRange(location: result.length - length, length: length))
         }
-        hidden.sort { $0.location < $1.location }
-        for range in hidden.reversed() { result.deleteCharacters(in: range) }
-        return ProseInk(attributed: result, hidden: hidden)
+        return result
     }
 }

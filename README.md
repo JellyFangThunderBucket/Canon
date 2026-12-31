@@ -1,10 +1,12 @@
 # Kanōn.
 
+<p align="center"><img src="docs/kanon-emblem.png" alt="Kanōn emblem" width="180"></p>
+
 **the rest of the world can take notes. This is Kanōn.**
 
 Here, we are all authors holding a pen, whether we realize it or not. Every single day you wake up and you sign your name to every moment that you will live and breathe. That's extraordinary. What you write, deserves to be made important. No other life will ever be like yours. You are original. You are loved. We need you. I hope that when you use this, you are reminded of the things that I just said. Kanōn is not an app, you are Kanōn. 
 
-## Kanōn 0.1.1
+## Kanōn 0.1.2
 
 - Use the notebook drawer to create, search, pin, organize, and recover notes.
 - Use the actions drawer to find text, jump to or copy a code block, and export or share a note.
@@ -15,8 +17,8 @@ Here, we are all authors holding a pen, whether we realize it or not. Every sing
 ## Build and install from Windows
 
 1. Open **Actions → Kanon iOS** and select a successful build.
-2. Download **Kanon-0.1.1-unsigned** and extract the ZIP.
-3. Open `Kanon-0.1.1-unsigned.ipa` in SideStore on your iPhone for signing and installation.
+2. Download **Kanon-0.1.2-unsigned** and extract the ZIP.
+3. Open `Kanon-0.1.2-unsigned.ipa` in SideStore on your iPhone for signing and installation.
 
 The macOS workflow builds an unsigned arm64 app for iOS 17 and later. For local development on a Mac, open `Canon.xcodeproj` and select the **Canon** scheme. Use `swift test` for model tests and `bash scripts/build-unsigned-ipa.sh` for an unsigned device build.
 

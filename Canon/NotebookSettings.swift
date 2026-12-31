@@ -50,8 +50,18 @@ struct NotebookSettings: View {
                     .buttonStyle(.plain)
                     ActionRow("Restore notes from backup", "doc.badge.arrow.down") { importer = true }
                     GroupLabel("About")
-                    InfoRow("Kanōn", "JellyFangThunderBucket")
-                    InfoRow("Version", Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.1")
+                    HStack(spacing: 10) {
+                        Image("KanonEmblem").resizable().scaledToFit().frame(width: 36, height: 36)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Kanōn").font(.system(.headline, design: .serif))
+                            Text("JellyFangThunderBucket").font(.footnote).foregroundStyle(Color(uiColor: Ink.markup))
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 6)
+                    .overlay(alignment: .bottom) { Rule().padding(.leading, 16) }
+                    InfoRow("Version", Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.2")
                 }
                 .padding(.bottom, 16)
             }
@@ -80,6 +90,7 @@ struct NotebookSettings: View {
 
     private func toggle(_ title: String, _ value: Binding<Bool>) -> some View {
         Toggle(title, isOn: value).font(.subheadline)
+            .tint(Color(uiColor: Ink.accent))
             .frame(minHeight: 46)
             .padding(.horizontal, 16)
             .overlay(alignment: .bottom) { Rule().padding(.leading, 16) }

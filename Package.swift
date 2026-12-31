@@ -8,7 +8,7 @@ let package = Package(
     targets: [
         .target(name: "CanonCore", path: "Canon",
                 exclude: ["CanonApp.swift", "NotebookViews.swift", "NotebookSettings.swift", "Ink.swift", "NotebookController.swift", "Assets.xcassets", "Info.plist"],
-                sources: ["MarkdownNote.swift", "NotebookData.swift", "NoteFormatting.swift"]),
+                sources: ["MarkdownNote.swift", "NotebookData.swift", "NoteFormatting.swift", "ProseMarkup.swift"]),
         .testTarget(name: "CanonCoreTests", dependencies: ["CanonCore"], path: "CanonCoreTests")
     ]
 )

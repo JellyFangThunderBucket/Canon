@@ -75,20 +75,17 @@ struct NotebookSurface: UIViewControllerRepresentable {
     let isDrawerVisible: Bool
     let link: EditorLink
     let onChange: (MarkdownNote) -> Void
-    let onFormatting: () -> Void
     let onDeletion: (@escaping () -> Void) -> Void
 
     func makeUIViewController(context: Context) -> NotebookController {
         let controller = NotebookController(document: note.document, settings: settings, onChange: onChange)
         link.controller = controller
-        controller.requestFormatting = onFormatting
         controller.blockWasDeleted = onDeletion
         return controller
     }
 
     func updateUIViewController(_ controller: NotebookController, context: Context) {
         link.controller = controller
-        controller.requestFormatting = onFormatting
         controller.blockWasDeleted = onDeletion
         controller.view.accessibilityElementsHidden = isDrawerVisible
         controller.applySettings(settings)
