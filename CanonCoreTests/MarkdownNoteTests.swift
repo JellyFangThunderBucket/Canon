@@ -54,3 +54,101 @@ final class MarkdownNoteTests: XCTestCase {
         XCTAssertEqual(parts.after, "Next")
     }
 }
+
+final class NotebookDataTests: XCTestCase {
+    func testMigrationIsExactAndRunsOnce() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let legacy = directory.appendingPathComponent("Note.md")
+        let original = "Old note 📝\r\n```swift\r\n\tlet value = 42  \r\n```"
+        try Data(original.utf8).write(to: legacy)
+        var library = try NotebookData.load(from: directory)
+        let migrated = try XCTUnwrap(library.current)
+        XCTAssertEqual(Array(migrated.document.markdown.utf8), Array(original.utf8))
+        let stableBlocks = migrated.document.blocks.map(\.id)
+        let other = library.newNote(source: "A second note")
+        try library.save(to: directory)
+        let restored = try NotebookData.load(from: directory)
+        XCTAssertEqual(restored.current?.id, other)
+        XCTAssertEqual(restored.notes.first?.document.blocks.map(\.id), stableBlocks)
+        XCTAssertEqual(try Data(contentsOf: legacy), Data(original.utf8))
+    }
+
+    func testOrganizationAndBackupValidation() throws {
+        var library = NotebookData()
+        library.folders = [NoteFolder(name: "Reference")]
+        let one = library.newNote(source: "A café", folderID: library.folders[0].id)
+        library.notes[0].title = "Reading"
+        library.notes[0].pinned = true
+        let two = library.newNote(source: "Example")
+        XCTAssertEqual(library.matching(.search, query: "CAFE").map(\.id), [one])
+        XCTAssertEqual(library.matching(.search, query: "Reading").map(\.id), [one])
+        XCTAssertEqual(library.matching(.folder(library.folders[0].id)).map(\.id), [one])
+        XCTAssertEqual(library.matching(.pinned).map(\.id), [one])
+        library.trash(two)
+        XCTAssertEqual(library.current?.id, one)
+        XCTAssertEqual(library.matching(.trash).map(\.id), [two])
+        library.restore(two)
+        XCTAssertEqual(library.current?.id, two)
+        library.settings.wrapCode = true
+
+        let backup = try NotebookData.decode(library.encoded())
+        XCTAssertEqual(backup, library)
+        library.merge(backup)
+        XCTAssertEqual(library.notes.count, 2)
+        library.notes[0].document = MarkdownNote("Newer text")
+        library.merge(backup)
+        XCTAssertEqual(library.notes.first?.document.markdown, "Newer text")
+        XCTAssertTrue(library.notes.contains { $0.document.markdown == "A café" && $0.id != one })
+        XCTAssertThrowsError(try NotebookData.decode(Data("{}".utf8)))
+        var invalid = backup
+        invalid.notes.append(invalid.notes[0])
+        XCTAssertThrowsError(try NotebookData.decode(invalid.encoded()))
+    }
+
+    func testBlockDuplicationDeletionAndExactCopyText() throws {
+        let document = MarkdownNote("Above\n```sh\n\tpwd  \n```\nBelow")
+        let block = document.blocks[1]
+        guard case .code(let fence) = block.content else { return XCTFail("Missing code block") }
+        XCTAssertEqual(fence.text, "\tpwd  ")
+        var edited = document
+        let duplicate = try XCTUnwrap(edited.duplicateCode(block.id))
+        XCTAssertNotEqual(duplicate, block.id)
+        XCTAssertEqual(edited.blocks[2].content, .code(fence))
+        edited.removeCode(duplicate)
+        XCTAssertEqual(edited, document)
+        edited.removeCode(block.id)
+        XCTAssertEqual(edited.markdown, "Above\nBelow")
+    }
+
+    func testFormattingAndFind() {
+        let selection = NSRange(location: 2, length: 4)
+        let bold = NoteFormatting.bold.apply(to: "A note", selection: selection)
+        XCTAssertEqual(bold.text, "A **note**")
+        XCTAssertEqual(NoteFormatting.bold.apply(to: bold.text, selection: bold.selection).text, "A note")
+        let checklist = NoteFormatting.checklist.apply(to: "first\nsecond", selection: NSRange(location: 0, length: 12))
+        XCTAssertEqual(checklist.text, "- [ ] first\n- [ ] second")
+        let source = "- [x] Done\n\n<u>Underlined</u>\n\n```text\n  A Café  \n```"
+        let document = MarkdownNote(source)
+        XCTAssertTrue(document.plainText.contains("☑ Done"))
+        XCTAssertTrue(document.plainText.contains("\nUnderlined\n"))
+        XCTAssertTrue(document.plainText.contains("  A Café  "))
+        XCTAssertEqual(document.matches("cafe").first?.block, document.blocks[1].id)
+        XCTAssertEqual(document.markdown, source)
+    }
+
+    func testExportedBytesAndBackupFile() throws {
+        let source = "Plain 📝\r\n```text\r\n\twhitespace  \r\n```"
+        var notebook = NotebookData()
+        notebook.newNote(source: source)
+        let markdown = try NotebookExport.write(Data(source.utf8), name: "Kanōn / note", extension: "md")
+        defer { try? FileManager.default.removeItem(at: markdown.deletingLastPathComponent()) }
+        XCTAssertEqual(markdown.lastPathComponent, "Kanon - note.md")
+        XCTAssertEqual(try Data(contentsOf: markdown), Data(source.utf8))
+        let backup = try NotebookExport.write(notebook.encoded(), name: "Backup", extension: "json")
+        defer { try? FileManager.default.removeItem(at: backup.deletingLastPathComponent()) }
+        XCTAssertEqual(try NotebookData.importBackup(from: backup), notebook)
+    }
+
+}

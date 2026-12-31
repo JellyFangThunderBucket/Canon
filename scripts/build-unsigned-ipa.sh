@@ -18,7 +18,7 @@ test -x "$app/Canon"
 test ! -e "$app/_CodeSignature"
 xcrun lipo "$app/Canon" -verify_arch arm64
 version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")"
-ipa="$output_dir/Canon-$version-unsigned.ipa"
+ipa="$output_dir/Kanon-$version-unsigned.ipa"
 
 mkdir "$staging/Payload"
 ditto "$app" "$staging/Payload/Canon.app"
