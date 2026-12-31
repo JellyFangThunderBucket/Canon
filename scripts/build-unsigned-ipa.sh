@@ -16,7 +16,7 @@ xcodebuild \
 app="$output_dir/DerivedData/Build/Products/Release-iphoneos/Canon.app"
 test -x "$app/Canon"
 test ! -e "$app/_CodeSignature"
-xcrun lipo -verify_arch arm64 "$app/Canon"
+xcrun lipo "$app/Canon" -verify_arch arm64
 version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")"
 ipa="$output_dir/Canon-$version-unsigned.ipa"
 
