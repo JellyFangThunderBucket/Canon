@@ -52,6 +52,7 @@ struct Notebook: View {
             ZStack(alignment: drawer == .right ? .trailing : .leading) {
                 editorPage
                     .accessibilityHidden(drawer != nil)
+                    .allowsHitTesting(drawer == nil)
                     .ignoresSafeArea(.keyboard, edges: .bottom)
 
                 if let drawer {
@@ -120,7 +121,7 @@ struct Notebook: View {
         VStack(spacing: 0) {
             navigation
             if let note {
-                NotebookSurface(note: note, settings: store.data.settings, link: editor,
+                NotebookSurface(note: note, settings: store.data.settings, isDrawerVisible: drawer != nil, link: editor,
                                 onChange: { document in
                                     dismissUndoNotice()
                                     store.edit(note.id) { $0.document = document }
@@ -260,7 +261,7 @@ struct Notebook: View {
         }
         .background(Color(uiColor: Ink.surface).ignoresSafeArea(edges: [.top, .bottom, .leading]))
         .overlay(alignment: .trailing) { Rule(vertical: true) }
-        .accessibilityIdentifier("notebookPanel")
+        .accessibilityElement(children: .contain)
     }
 
     private func noteRow(_ item: SavedNote) -> some View {
@@ -377,7 +378,7 @@ struct Notebook: View {
         }
         .background(Color(uiColor: Ink.surface).ignoresSafeArea(edges: [.top, .bottom, .trailing]))
         .overlay(alignment: .leading) { Rule(vertical: true) }
-        .accessibilityIdentifier("actionsPanel")
+        .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder private func panelContent(_ item: Panel) -> some View {

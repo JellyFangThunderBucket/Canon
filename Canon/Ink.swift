@@ -58,12 +58,12 @@ enum Ink {
         let pattern: String
         switch tag {
         case "html", "xml":
-            pattern = #"(?<comment><!--[\s\S]*?(?:-->|\z))|(?<literal)"# + strings
+            pattern = #"(?<comment><!--[\s\S]*?(?:-->|\z))|(?<literal>"# + strings
                 + #")|(?<keyword></?[\w:-]+|/?>)|(?<number>[\w:-]+(?=\s*=))"#
         case "regex", "regexp":
             pattern = #"(?<literal>\[(?:\\.|[^\]\\])*\])|(?<keyword>\\.|[?*+|^$().{}])"#
         case "sql":
-            pattern = #"(?<comment>--[^\r\n]*|/\*[\s\S]*?(?:\*/|\z))|(?<literal)"# + strings
+            pattern = #"(?<comment>--[^\r\n]*|/\*[\s\S]*?(?:\*/|\z))|(?<literal>"# + strings
                 + #")|(?<keyword>(?i:\b(?:select|from|where|join|on|as|group|by|order|limit|insert|into|update|delete|create|table|values|and|or|null)\b))|(?<number)"# + numbers + ")"
         default:
             let comment: String
@@ -103,9 +103,10 @@ struct ProseInk {
         pattern: #"(?<code>(?<ticks>`+)(?!`)[^`\r\n].*?\k<ticks>(?!`))|(?<strong>\*\*[^*\r\n]+\*\*|__[^_\r\n]+__)|(?<strike>~~[^~\r\n]+~~)|(?<underline><u>[^\r\n]+?</u>)|(?<emphasis>\*[^*\r\n]+\*|(?<!\w)_[^_\r\n]+_(?!\w))"#
     )
 
-    static func render(_ source: String, editing: Bool, settings: EditorSettings) -> ProseInk {
+    static func render(_ source: String, editing: Bool, settings: EditorSettings,
+                       hideTrailingBreak: Bool = false) -> ProseInk {
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 5
+        paragraph.lineSpacing = 4
         let result = NSMutableAttributedString(string: source, attributes: [
             .font: Ink.body(settings), .foregroundColor: Ink.text, .paragraphStyle: paragraph
         ])
@@ -186,6 +187,10 @@ struct ProseInk {
             mark(NSRange(location: NSMaxRange(inner), length: right))
         }
 
+        if !editing, hideTrailingBreak, let ending = source.last, ending.isNewline {
+            let length = String(ending).utf16.count
+            result.deleteCharacters(in: NSRange(location: result.length - length, length: length))
+        }
         hidden.sort { $0.location < $1.location }
         for range in hidden.reversed() { result.deleteCharacters(in: range) }
         return ProseInk(attributed: result, hidden: hidden)

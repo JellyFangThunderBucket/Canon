@@ -116,6 +116,8 @@ final class NotebookTests: XCTestCase {
         let prose = app.textViews["proseEditor"]
         XCTAssertTrue(prose.waitForExistence(timeout: 8))
         prose.tap()
+        let continueTyping = app.buttons["Continue"]
+        if continueTyping.waitForExistence(timeout: 2) { continueTyping.tap() }
         app.buttons["formatText"].tap()
         XCTAssertTrue(app.buttons["format-bold"].waitForExistence(timeout: 8))
         app.buttons["format-bold"].tap()
@@ -124,13 +126,13 @@ final class NotebookTests: XCTestCase {
         app.buttons["insertCodeBlock"].tap()
         XCTAssertTrue(app.textViews["codeEditor"].waitForExistence(timeout: 5))
         app.textViews["codeEditor"].typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(app.textViews["codeEditor"].waitForNonExistence(timeout: 5))
         XCTAssertTrue(prose.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.textViews["codeEditor"].exists)
         app.buttons["editorUndo"].tap()
         XCTAssertTrue(app.textViews["codeEditor"].waitForExistence(timeout: 5))
         app.buttons["editorRedo"].tap()
+        XCTAssertTrue(app.textViews["codeEditor"].waitForNonExistence(timeout: 5))
         XCTAssertTrue(prose.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.textViews["codeEditor"].exists)
     }
 
     private func record(_ name: String) {

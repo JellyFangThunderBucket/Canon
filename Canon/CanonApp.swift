@@ -72,6 +72,7 @@ final class EditorLink: ObservableObject {
 struct NotebookSurface: UIViewControllerRepresentable {
     let note: SavedNote
     let settings: EditorSettings
+    let isDrawerVisible: Bool
     let link: EditorLink
     let onChange: (MarkdownNote) -> Void
     let onFormatting: () -> Void
@@ -89,6 +90,7 @@ struct NotebookSurface: UIViewControllerRepresentable {
         link.controller = controller
         controller.requestFormatting = onFormatting
         controller.blockWasDeleted = onDeletion
+        controller.view.accessibilityElementsHidden = isDrawerVisible
         controller.applySettings(settings)
     }
 }

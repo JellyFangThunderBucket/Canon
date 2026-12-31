@@ -22,12 +22,12 @@ private final class WritingView: UITextView {
         font = isCode ? Ink.code(settings) : Ink.body(settings)
         translatesAutoresizingMaskIntoConstraints = false
         textContainer.lineFragmentPadding = 0
-        textContainerInset = isCode ? UIEdgeInsets(top: 5, left: 14, bottom: 12, right: 14)
+        textContainerInset = isCode ? UIEdgeInsets(top: 5, left: 14, bottom: 10, right: 14)
                                     : UIEdgeInsets(top: 3, left: 0, bottom: 3, right: 0)
-        isScrollEnabled = isCode
+        isScrollEnabled = false
         alwaysBounceVertical = false
         showsVerticalScrollIndicator = false
-        showsHorizontalScrollIndicator = isCode
+        showsHorizontalScrollIndicator = false
         isDirectionalLockEnabled = true
         contentInsetAdjustmentBehavior = .never
         keyboardDismissMode = .none
@@ -40,12 +40,7 @@ private final class WritingView: UITextView {
         self.settings = settings
         if isCode {
             disableSmartInput()
-            textContainer.widthTracksTextView = settings.wrapCode
-            textContainer.heightTracksTextView = false
-            let width = settings.wrapCode ? max(1, bounds.width - textContainerInset.left - textContainerInset.right) : 1_000_000
-            textContainer.size = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
-            showsHorizontalScrollIndicator = !settings.wrapCode
-            if settings.wrapCode { contentOffset = .zero }
+            textContainer.widthTracksTextView = true
         } else {
             autocorrectionType = settings.correction ? .yes : .no
             spellCheckingType = settings.spelling ? .yes : .no
@@ -74,12 +69,18 @@ private final class WritingView: UITextView {
         super.layoutSubviews()
         if bounds.width != previousWidth {
             previousWidth = bounds.width
-            if isCode && settings.wrapCode {
-                textContainer.size = CGSize(width: max(1, bounds.width - textContainerInset.left - textContainerInset.right),
-                                            height: CGFloat.greatestFiniteMagnitude)
-            }
             widthChanged?()
         }
+    }
+
+    func requiredCodeWidth() -> CGFloat {
+        guard !settings.wrapCode else { return 0 }
+        let attributes: [NSAttributedString.Key: Any] = [.font: Ink.code(settings)]
+        let widest = (text ?? "").split(whereSeparator: \.isNewline).map { line in
+            let measured = line.replacingOccurrences(of: "\t", with: "    ") as NSString
+            return measured.size(withAttributes: attributes).width
+        }.max() ?? 0
+        return ceil(widest) + textContainerInset.left + textContainerInset.right + 2
     }
 
     func measuredHeight() -> CGFloat {
@@ -101,6 +102,8 @@ private final class BlockRow {
     var languageButton: UIButton?
     var languageField: UITextField?
     var copyButton: UIButton?
+    var codeScroll: UIScrollView?
+    var minimumCodeWidth: NSLayoutConstraint?
 
     init(container: UIView, editor: WritingView) {
         self.container = container
@@ -262,6 +265,14 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         }
         guard isCode else { return BlockRow(container: editor, editor: editor) }
 
+        let codeScroll = UIScrollView()
+        codeScroll.translatesAutoresizingMaskIntoConstraints = false
+        codeScroll.showsVerticalScrollIndicator = false
+        codeScroll.showsHorizontalScrollIndicator = !settings.wrapCode
+        codeScroll.isDirectionalLockEnabled = true
+        codeScroll.contentInsetAdjustmentBehavior = .never
+        codeScroll.accessibilityIdentifier = "codeScroll"
+
         let card = UIView()
         card.backgroundColor = Ink.codePaper
         card.layer.cornerRadius = 5
@@ -334,21 +345,33 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         header.addArrangedSubview(copy)
         header.addArrangedSubview(options)
         card.addSubview(header)
-        card.addSubview(editor)
+        card.addSubview(codeScroll)
+        codeScroll.addSubview(editor)
+        let matchWidth = editor.widthAnchor.constraint(equalTo: codeScroll.frameLayoutGuide.widthAnchor)
+        matchWidth.priority = .defaultHigh
+        let minimumCodeWidth = editor.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: card.topAnchor, constant: 2),
             header.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
             header.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -4),
-            editor.topAnchor.constraint(equalTo: header.bottomAnchor),
-            editor.leadingAnchor.constraint(equalTo: card.leadingAnchor),
-            editor.trailingAnchor.constraint(equalTo: card.trailingAnchor),
-            editor.bottomAnchor.constraint(equalTo: card.bottomAnchor)
+            codeScroll.topAnchor.constraint(equalTo: header.bottomAnchor),
+            codeScroll.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            codeScroll.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            codeScroll.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+            editor.topAnchor.constraint(equalTo: codeScroll.contentLayoutGuide.topAnchor),
+            editor.leadingAnchor.constraint(equalTo: codeScroll.contentLayoutGuide.leadingAnchor),
+            editor.trailingAnchor.constraint(equalTo: codeScroll.contentLayoutGuide.trailingAnchor),
+            editor.bottomAnchor.constraint(equalTo: codeScroll.contentLayoutGuide.bottomAnchor),
+            editor.heightAnchor.constraint(equalTo: codeScroll.frameLayoutGuide.heightAnchor),
+            matchWidth, minimumCodeWidth
         ])
 
         let row = BlockRow(container: card, editor: editor)
         row.languageButton = label
         row.languageField = field
         row.copyButton = copy
+        row.codeScroll = codeScroll
+        row.minimumCodeWidth = minimumCodeWidth
         return row
     }
 
@@ -357,7 +380,13 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         switch block.content {
         case .prose(let source):
             let editing = proseEditing ?? editor.isFirstResponder
-            let projection = ProseInk.render(source, editing: editing, settings: settings)
+            let followedByCode = blockIndex(block.id).map { index in
+                guard index + 1 < note.blocks.count else { return false }
+                if case .code = note.blocks[index + 1].content { return true }
+                return false
+            } ?? false
+            let projection = ProseInk.render(source, editing: editing, settings: settings,
+                                             hideTrailingBreak: followedByCode)
             if !editing || !replacing || editor.text != source {
                 setText(projection.attributed, in: editor)
             }
@@ -373,6 +402,9 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
             if row.languageField?.text != fence.info { row.languageField?.text = fence.info }
             row.copyButton?.isEnabled = !fence.text.isEmpty
             setText(Ink.codeAttributes(fence.text, language: tag, settings: settings), in: editor)
+            row.minimumCodeWidth?.constant = editor.requiredCodeWidth()
+            row.codeScroll?.showsHorizontalScrollIndicator = !settings.wrapCode
+            if settings.wrapCode { row.codeScroll?.setContentOffset(.zero, animated: false) }
         }
         updateHeight(editor)
     }
@@ -923,8 +955,9 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
             if let editor = self.activeEditor, editor.isFirstResponder,
                let selection = editor.selectedTextRange {
                 let caret = editor.caretRect(for: selection.end)
-                if editor.isCode {
-                    editor.scrollRectToVisible(caret.insetBy(dx: -14, dy: 0), animated: false)
+                if let codeScroll = self.rows[editor.blockID]?.codeScroll, !codeScroll.isDragging {
+                    let horizontalCaret = editor.convert(caret, to: codeScroll)
+                    codeScroll.scrollRectToVisible(horizontalCaret.insetBy(dx: -14, dy: 0), animated: false)
                 }
                 let verticalCaret = editor.convert(caret, to: self.scroll)
                 self.scroll.scrollRectToVisible(CGRect(x: 0, y: verticalCaret.minY - 16,
