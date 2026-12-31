@@ -4,18 +4,20 @@ import UIKit
 @MainActor
 struct Notebook: View {
     private enum Drawer { case left, right }
-    private enum Panel: String, Identifiable {
-        case code, source, find, settings
-        var id: Self { self }
+    private enum Submenu: Hashable {
+        case notes(NoteFilter), name(Naming)
+        case code, source, find, settings, move, info
     }
-    private enum Naming: Identifiable {
-        case note(UUID), folder(UUID?)
-        var id: String {
-            switch self {
-            case .note(let id): return "note-" + id.uuidString
-            case .folder(let id): return "folder-" + (id?.uuidString ?? "new")
-            }
+
+    private struct MenuAnchors: PreferenceKey {
+        static let defaultValue: [Submenu: Anchor<CGRect>] = [:]
+        static func reduce(value: inout [Submenu: Anchor<CGRect>], nextValue: () -> [Submenu: Anchor<CGRect>]) {
+            value.merge(nextValue(), uniquingKeysWith: { _, new in new })
         }
+    }
+
+    private enum Naming: Hashable {
+        case note(UUID), folder(UUID?)
         var title: String {
             switch self {
             case .note: return "Rename note"
@@ -29,12 +31,10 @@ struct Notebook: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .subheadline) private var preferredDrawerWidth: CGFloat = 264
     @State private var drawer: Drawer?
-    @State private var noteInfoPresented = false
-    @State private var filter: NoteFilter?
+    @State private var submenu: Submenu?
+    @State private var submenuAnchor: Submenu?
+    @State private var previousSubmenu: Submenu?
     @State private var search = ""
-    @State private var panel: Panel?
-    @State private var onPanelDismiss: (() -> Void)?
-    @State private var naming: Naming?
     @State private var name = ""
     @State private var confirmingDelete: SavedNote?
     @State private var undoDeletion: (() -> Void)?
@@ -51,35 +51,14 @@ struct Notebook: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let drawerWidth = min(preferredDrawerWidth, max(1, geometry.size.width - 48))
-            ZStack(alignment: drawer == .right ? .topTrailing : .topLeading) {
+            ZStack(alignment: .topLeading) {
                 editorPage
                     .accessibilityHidden(drawer != nil)
                     .allowsHitTesting(drawer == nil)
                     .ignoresSafeArea(.keyboard, edges: .bottom)
 
                 if let drawer {
-                    Button { closeDrawer() } label: { Color.black.opacity(0.22).ignoresSafeArea() }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Dismiss drawer")
-                    HStack {
-                        if drawer == .right {
-                            iconButton("Notebook", icon: "sidebar.left", id: "switchToNotebook") { openDrawer(.left) }
-                        }
-                        Spacer()
-                        if drawer == .left {
-                            iconButton("Actions", icon: "ellipsis", id: "switchToActions") { openDrawer(.right) }
-                        }
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(maxHeight: .infinity, alignment: .top)
-                    if drawer == .left {
-                        notebookDrawer.frame(width: drawerWidth)
-                            .transition(.move(edge: .leading))
-                    } else {
-                        actionsDrawer.frame(width: drawerWidth)
-                            .transition(.move(edge: .trailing))
-                    }
+                    menuLayer(drawer, in: geometry.size)
                 }
             }
             .overlay(alignment: .bottom) {
@@ -90,19 +69,6 @@ struct Notebook: View {
         .foregroundStyle(Color(uiColor: Ink.text))
         .tint(Color(uiColor: Ink.accent))
         .preferredColorScheme(colorScheme)
-        .sheet(item: $panel, onDismiss: finishPanel) { item in
-            panelContent(item)
-                .background(Color(uiColor: Ink.paper))
-                .presentationBackground(Color(uiColor: Ink.paper))
-                .preferredColorScheme(colorScheme)
-        }
-        .alert(naming?.title ?? "Name",
-               isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }),
-               presenting: naming) { target in
-            TextField("Name", text: $name).accessibilityIdentifier("nameEntry")
-            Button("Cancel", role: .cancel) { naming = nil }
-            Button("Save") { saveName(target) }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        } message: { _ in EmptyView() }
         .alert("Delete permanently?",
                isPresented: Binding(get: { confirmingDelete != nil }, set: { if !$0 { confirmingDelete = nil } }),
                presenting: confirmingDelete) { target in
@@ -193,82 +159,166 @@ struct Notebook: View {
         .accessibilityIdentifier(id)
     }
 
-    private func drawerHeader(_ title: String, back: (() -> Void)? = nil) -> some View {
+    private func menuLayer(_ side: Drawer, in size: CGSize) -> some View {
+        let inset: CGFloat = 12
+        let top: CGFloat = 50
+        let width = min(preferredDrawerWidth, max(1, size.width - inset - 44))
+        let alignment: Alignment = side == .left ? .topLeading : .topTrailing
+        return ZStack(alignment: alignment) {
+            Button { closeDrawer() } label: { Color.black.opacity(0.10).ignoresSafeArea() }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss drawer")
+
+            HStack {
+                if side == .right {
+                    iconButton("Notebook", icon: "sidebar.left", id: "switchToNotebook") { openDrawer(.left) }
+                }
+                Spacer()
+                if side == .left {
+                    iconButton("Actions", icon: "ellipsis", id: "switchToActions") { openDrawer(.right) }
+                }
+            }
+            .padding(.horizontal, 8)
+
+            menuCard {
+                rootMenu(side)
+            }
+            .frame(width: width)
+            .padding(.horizontal, inset)
+            .padding(.top, top)
+            .padding(.bottom, inset)
+            .transition(.opacity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
+        .overlayPreferenceValue(MenuAnchors.self) { anchors in
+            if let submenu, let anchor = submenuAnchor.flatMap({ anchors[$0] }) {
+                GeometryReader { geometry in
+                    let row = geometry[anchor]
+                    let childWidth = min(width, max(1, size.width - 2 * inset - 68))
+                    let beside = side == .left ? row.maxX + 6 : row.minX - childWidth - 6
+                    let shifted = side == .left ? row.minX + 80 : row.maxX - childWidth - 80
+                    let fitsBeside = beside >= inset && beside + childWidth <= size.width - inset
+                    let x = max(inset, min(fitsBeside ? beside : shifted, size.width - childWidth - inset))
+                    let room = max(1, size.height - top - inset)
+                    let y = min(max(top, row.midY), size.height - inset - min(240, room))
+
+                    menuCard {
+                        submenuContent(submenu)
+                    }
+                    .frame(width: childWidth)
+                    .frame(maxHeight: max(1, size.height - y - inset), alignment: .top)
+                    .padding(.leading, x)
+                    .padding(.top, y)
+                    .accessibilityElement(children: .contain)
+                }
+            }
+        }
+    }
+
+    private func menuCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 8)
+        return content()
+            .background(Color(uiColor: Ink.surface))
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(Color(uiColor: Ink.border)).allowsHitTesting(false) }
+            .shadow(color: .black.opacity(0.12), radius: 9, x: 0, y: 4)
+    }
+
+    private func rootMenu(_ side: Drawer) -> some View {
+        VStack(spacing: 0) {
+            menuHeader(side == .left ? "Notebook" : "Actions", close: { closeDrawer() })
+            menuRows {
+                if side == .left { notebookRows }
+                else { actionsRows }
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private func menuRows<Rows: View>(@ViewBuilder rows: () -> Rows) -> some View {
+        ViewThatFits(in: .vertical) {
+            rows().fixedSize(horizontal: false, vertical: true)
+            ScrollView { rows() }.scrollDismissesKeyboard(.interactively)
+        }
+    }
+
+    private func menuHeader(_ title: String, back: Bool = false, close: @escaping () -> Void) -> some View {
         HStack(spacing: 0) {
-            if let back { iconButton("Back", icon: "chevron.left", id: "notebookBack", perform: back) }
+            if back {
+                iconButton("Back", icon: "chevron.left", id: "notebookBack", perform: close)
+            }
             Text(title).font(.headline).lineLimit(1)
-                .padding(.leading, back == nil ? 12 : 0)
+                .padding(.leading, back ? 0 : 12)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
-            iconButton("Close drawer", icon: "xmark", id: "closeDrawer") { closeDrawer() }
+            if !back {
+                iconButton("Close drawer", icon: "xmark", id: "closeDrawer", perform: close)
+            }
         }
         .padding(.trailing, 4)
         .overlay(alignment: .bottom) { Rule() }
     }
 
-    private var notebookDrawer: some View {
-        VStack(spacing: 0) {
-            drawerHeader(filter.map(filterTitle) ?? "Notebook", back: filter == nil ? nil : { filter = nil; search = "" })
-            if filter == .search {
-                HStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(Color(uiColor: Ink.markup))
-                    TextField("Search notes", text: $search)
-                        .accessibilityIdentifier("searchNotes")
-                        .autocorrectionDisabled()
-                }
-                .padding(12)
-                .background(Color(uiColor: Ink.paper), in: RoundedRectangle(cornerRadius: 5))
-                .padding(12)
-                Rule()
-            }
-            ViewThatFits(in: .vertical) {
-                notebookRows.fixedSize(horizontal: false, vertical: true)
-                ScrollView { notebookRows }.scrollDismissesKeyboard(.interactively)
-            }
+    private func menuLink(_ title: String, _ icon: String, to item: Submenu, action: (() -> Void)? = nil) -> some View {
+        ActionRow(title, icon, trailing: drawer == .right ? "chevron.left" : "chevron.right") {
+            if let action { action() } else { openSubmenu(item) }
         }
-        .background(Color(uiColor: Ink.surface).ignoresSafeArea(edges: [.top, .leading]))
-        .overlay(alignment: .trailing) { Rule(vertical: true) }
-        .accessibilityElement(children: .contain)
+        .background(submenuAnchor == item ? Color(uiColor: Ink.accent).opacity(0.08) : .clear)
+        .anchorPreference(key: MenuAnchors.self, value: .bounds) { [item: $0] }
     }
 
     private var notebookRows: some View {
         VStack(spacing: 0) {
-            if let filter {
-                if case .folder(let id) = filter, let folder = store.data.folders.first(where: { $0.id == id }) {
-                    ActionRow("New note", "square.and.pencil") { newNote(in: id) }
-                    ActionRow("Rename folder", "pencil") { editName(.folder(id), initial: folder.name) }
-                    GroupLabel("Notes")
-                }
-                let notes = store.data.matching(filter, query: search)
-                if notes.isEmpty {
-                    Text(filter == .search && !search.isEmpty ? "No matching notes" : "No notes")
-                        .font(.subheadline).foregroundStyle(Color(uiColor: Ink.markup))
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(16)
-                }
-                ForEach(notes) { item in
-                    if filter == .trash { trashRow(item) }
-                    else { noteRow(item) }
-                }
-            } else {
-                ActionRow("New note", "square.and.pencil") { newNote() }
-                ActionRow("Search", "magnifyingglass") { filter = .search }
-                ActionRow("All notes", "doc.on.doc") { filter = .all }
-                ActionRow("Recent notes", "clock") { filter = .recent }
-                ActionRow("Pinned notes", "pin") { filter = .pinned }
-                ActionRow("Trash", "trash") { filter = .trash }
-                GroupLabel("Folders")
-                ActionRow("New folder", "folder.badge.plus") { editName(.folder(nil), initial: "") }
-                ForEach(store.data.folders.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) { folder in
-                    ActionRow(folder.name, "folder", trailing: "chevron.right") { filter = .folder(folder.id) }
-                        .contextMenu {
-                            Button("Rename folder", systemImage: "pencil") {
-                                editName(.folder(folder.id), initial: folder.name)
-                            }
-                        }
-                }
+            ActionRow("New note", "square.and.pencil") { newNote() }
+            menuLink("Search", "magnifyingglass", to: .notes(.search))
+            menuLink("All notes", "doc.on.doc", to: .notes(.all))
+            menuLink("Recent notes", "clock", to: .notes(.recent))
+            menuLink("Pinned notes", "pin", to: .notes(.pinned))
+            menuLink("Trash", "trash", to: .notes(.trash))
+            GroupLabel("Folders")
+            menuLink("New folder", "folder.badge.plus", to: .name(.folder(nil))) {
+                editName(.folder(nil), initial: "", fromRoot: true)
+            }
+            ForEach(store.data.folders.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) { folder in
+                menuLink(folder.name, "folder", to: .notes(.folder(folder.id)))
             }
         }
         .padding(.bottom, 6)
+    }
+
+    private func notesMenu(_ filter: NoteFilter) -> some View {
+        VStack(spacing: 0) {
+            menuHeader(filterTitle(filter), back: true, close: dismissSubmenu)
+            if filter == .search {
+                TextField("Search notes", text: $search)
+                    .accessibilityIdentifier("searchNotes")
+                    .autocorrectionDisabled()
+                    .padding(10)
+                Rule()
+            }
+            menuRows {
+                VStack(spacing: 0) {
+                    if case .folder(let id) = filter, let folder = store.data.folders.first(where: { $0.id == id }) {
+                        ActionRow("New note", "square.and.pencil") { newNote(in: id) }
+                            .accessibilityLabel("New note in folder")
+                        ActionRow("Rename folder", "pencil") { editName(.folder(id), initial: folder.name) }
+                        GroupLabel("Notes")
+                    }
+                    let notes = store.data.matching(filter, query: search)
+                    if notes.isEmpty {
+                        Text(filter == .search && !search.isEmpty ? "No matching notes" : "No notes")
+                            .font(.subheadline)
+                            .foregroundStyle(Color(uiColor: Ink.markup))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                    }
+                    ForEach(notes) { item in
+                        if filter == .trash { trashRow(item) }
+                        else { noteRow(item) }
+                    }
+                }
+            }
+        }
     }
 
     private func noteRow(_ item: SavedNote) -> some View {
@@ -329,62 +379,27 @@ struct Notebook: View {
         .contentShape(Rectangle())
     }
 
-    private var actionsDrawer: some View {
-        VStack(spacing: 0) {
-            drawerHeader("Actions")
-            ViewThatFits(in: .vertical) {
-                actionsRows.fixedSize(horizontal: false, vertical: true)
-                ScrollView { actionsRows }
-            }
-        }
-        .background(Color(uiColor: Ink.surface).ignoresSafeArea(edges: [.top, .trailing]))
-        .overlay(alignment: .leading) { Rule(vertical: true) }
-        .accessibilityElement(children: .contain)
-    }
-
     private var actionsRows: some View {
         VStack(spacing: 0) {
             if let note {
                 GroupLabel("Note")
-                ActionRow("Rename note", "pencil") { editName(.note(note.id), initial: note.title) }
-                ActionRow("Find in note", "magnifyingglass") { present(.find) }
+                menuLink("Rename note", "pencil", to: .name(.note(note.id))) {
+                    editName(.note(note.id), initial: note.title, fromRoot: true)
+                }
+                menuLink("Find in note", "magnifyingglass", to: .find)
                 ActionRow(note.pinned ? "Unpin" : "Pin", note.pinned ? "pin.slash" : "pin") {
                     store.edit(note.id) { $0.pinned.toggle() }
                 }
-                Menu {
-                    Button("No folder", systemImage: note.folderID == nil ? "checkmark" : "doc") { move(to: nil) }
-                    ForEach(store.data.folders) { folder in
-                        Button(folder.name, systemImage: note.folderID == folder.id ? "checkmark" : "folder") {
-                            move(to: folder.id)
-                        }
-                    }
-                } label: {
-                    ActionLabel("Move to folder", icon: "folder", trailing: "chevron.right")
-                }
-                .buttonStyle(.plain)
+                menuLink("Move to folder", "folder", to: .move)
                 ActionRow("Duplicate note", "plus.square.on.square") {
                     store.change { $0.duplicate(note.id) }
                     closeDrawer(restore: false)
                 }
-                ActionRow("Note information", "info.circle", trailing: "chevron.right") { noteInfoPresented = true }
-                    .popover(isPresented: $noteInfoPresented) {
-                        ScrollView {
-                            VStack(spacing: 0) {
-                                InfoRow("Title", note.title)
-                                InfoRow("Created", note.created.formatted(date: .abbreviated, time: .shortened))
-                                InfoRow("Modified", note.modified.formatted(date: .abbreviated, time: .shortened))
-                                InfoRow("Folder", store.data.folders.first { $0.id == note.folderID }?.name ?? "No folder")
-                                InfoRow("Words", String(note.document.plainText.split(whereSeparator: \.isWhitespace).count))
-                            }
-                        }
-                        .frame(idealWidth: 260, idealHeight: 225)
-                        .presentationBackground(Color(uiColor: Ink.surface))
-                        .presentationCompactAdaptation(.popover)
-                    }
+                menuLink("Note information", "info.circle", to: .info)
 
                 GroupLabel("Content")
-                ActionRow("Code blocks", "chevron.left.forwardslash.chevron.right") { present(.code) }
-                ActionRow("Markdown source", "doc.plaintext") { present(.source) }
+                menuLink("Code blocks", "chevron.left.forwardslash.chevron.right", to: .code)
+                menuLink("Markdown source", "doc.plaintext", to: .source)
                 ActionRow("Copy entire note", "doc.on.doc") {
                     UIPasteboard.general.string = note.document.markdown
                     UIAccessibility.post(notification: .announcement, argument: "Note copied")
@@ -405,7 +420,7 @@ struct Notebook: View {
             }
 
             GroupLabel("Application")
-            ActionRow("Settings", "gearshape") { present(.settings) }
+            menuLink("Settings", "gearshape", to: .settings)
             if let note {
                 Spacer().frame(height: 8)
                 ActionRow("Move to Trash", "trash", destructive: true) {
@@ -417,23 +432,76 @@ struct Notebook: View {
         .padding(.bottom, 6)
     }
 
-    @ViewBuilder private func panelContent(_ item: Panel) -> some View {
+    @ViewBuilder private func submenuContent(_ item: Submenu) -> some View {
         switch item {
+        case .notes(let filter):
+            notesMenu(filter)
+        case .name(let naming):
+            VStack(spacing: 0) {
+                menuHeader(naming.title, back: true, close: dismissSubmenu)
+                TextField("Name", text: $name)
+                    .accessibilityIdentifier("nameEntry")
+                    .textFieldStyle(.roundedBorder)
+                    .padding(12)
+                    .onSubmit { saveName(naming) }
+                Button("Save") { saveName(naming) }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        case .move:
+            VStack(spacing: 0) {
+                menuHeader("Move to folder", back: true, close: dismissSubmenu)
+                menuRows {
+                    VStack(spacing: 0) {
+                        ActionRow("No folder", "doc", trailing: note?.folderID == nil ? "checkmark" : nil) { move(to: nil) }
+                        ForEach(store.data.folders) { folder in
+                            ActionRow(folder.name, "folder", trailing: note?.folderID == folder.id ? "checkmark" : nil) {
+                                move(to: folder.id)
+                            }
+                        }
+                    }
+                }
+            }
+        case .info:
+            if let note {
+                VStack(spacing: 0) {
+                    menuHeader("Note information", back: true, close: dismissSubmenu)
+                    menuRows {
+                        VStack(spacing: 0) {
+                            InfoRow("Title", note.title)
+                            InfoRow("Created", note.created.formatted(date: .abbreviated, time: .shortened))
+                            InfoRow("Modified", note.modified.formatted(date: .abbreviated, time: .shortened))
+                            InfoRow("Folder", store.data.folders.first { $0.id == note.folderID }?.name ?? "No folder")
+                            InfoRow("Words", String(note.document.plainText.split(whereSeparator: \.isWhitespace).count))
+                        }
+                    }
+                }
+            }
         case .settings:
-            NotebookSettings(store: store) { panel = nil }
+            NotebookSettings(store: store, close: dismissSubmenu)
+                .frame(maxHeight: 420)
         case .source:
             MarkdownSourcePanel(source: note?.document.markdown ?? "") { draft in
-                if let draft { editor.controller?.replaceSource(draft) }
-                panel = nil
+                if let draft {
+                    editor.controller?.replaceSource(draft)
+                    closeDrawer()
+                } else {
+                    dismissSubmenu()
+                }
             }
+            .frame(maxHeight: 320)
         case .code:
-            PanelFrame(title: "Code blocks", close: { panel = nil }) {
+            VStack(spacing: 0) {
+                menuHeader("Code blocks", back: true, close: dismissSubmenu)
                 CodeIndex(document: note?.document ?? MarkdownNote("")) { jump($0) }
             }
+            .frame(maxHeight: 300)
         case .find:
-            PanelFrame(title: "Find in note", close: { panel = nil }) {
+            VStack(spacing: 0) {
+                menuHeader("Find in note", back: true, close: dismissSubmenu)
                 FindInNote(document: note?.document ?? MarkdownNote("")) { jump($0, selection: $1) }
             }
+            .frame(maxHeight: 300)
         }
     }
 
@@ -451,12 +519,12 @@ struct Notebook: View {
     private func openDrawer(_ side: Drawer) {
         if drawer == side { closeDrawer(); return }
         if drawer == nil { suspendEditor() }
-        filter = nil
-        search = ""
+        clearSubmenu()
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { drawer = side }
     }
 
     private func closeDrawer(restore: Bool = true) {
+        clearSubmenu()
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { drawer = nil }
         if restore { resumeEditor() }
         else { editor.suspended = nil }
@@ -480,53 +548,71 @@ struct Notebook: View {
         closeDrawer(restore: false)
     }
 
-    private func present(_ item: Panel) {
-        if drawer == nil { suspendEditor() }
-        drawer = nil
-        panel = item
+    private func openSubmenu(_ item: Submenu) {
+        if submenuAnchor == item { clearSubmenu(); return }
+        search = ""
+        previousSubmenu = nil
+        submenuAnchor = item
+        submenu = item
     }
 
-    private func finishPanel() {
-        if let finish = onPanelDismiss {
-            onPanelDismiss = nil
-            editor.suspended = nil
-            DispatchQueue.main.async(execute: finish)
+    private func clearSubmenu() {
+        submenu = nil
+        submenuAnchor = nil
+        previousSubmenu = nil
+        search = ""
+    }
+
+    private func dismissSubmenu() {
+        if let previousSubmenu {
+            submenu = previousSubmenu
+            self.previousSubmenu = nil
         } else {
-            resumeEditor()
+            clearSubmenu()
         }
     }
 
     private func jump(_ block: UUID, selection: NSRange? = nil) {
-        onPanelDismiss = { editor.controller?.reveal(block, selection: selection) }
-        panel = nil
+        closeDrawer(restore: false)
+        DispatchQueue.main.async { editor.controller?.reveal(block, selection: selection) }
     }
 
     private func move(to folder: UUID?) {
         if let id = note?.id { store.edit(id) { $0.folderID = folder } }
+        dismissSubmenu()
     }
 
-    private func editName(_ target: Naming, initial: String) {
+    private func editName(_ target: Naming, initial: String, fromRoot: Bool = false) {
         name = initial
-        naming = target
+        if fromRoot {
+            openSubmenu(.name(target))
+        } else {
+            previousSubmenu = submenu
+            submenu = .name(target)
+        }
     }
 
     private func saveName(_ naming: Naming) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         switch naming {
-        case .note(let id): store.edit(id) { $0.title = trimmed }
+        case .note(let id):
+            store.edit(id) { $0.title = trimmed }
+            dismissSubmenu()
         case .folder(let id):
-            store.change { data in
-                if let id, let index = data.folders.firstIndex(where: { $0.id == id }) {
-                    data.folders[index].name = trimmed
-                } else {
-                    let folder = NoteFolder(name: trimmed)
-                    data.folders.append(folder)
-                    filter = .folder(folder.id)
+            if let id {
+                store.change { data in
+                    if let index = data.folders.firstIndex(where: { $0.id == id }) {
+                        data.folders[index].name = trimmed
+                    }
                 }
+                dismissSubmenu()
+            } else {
+                let folder = NoteFolder(name: trimmed)
+                store.change { $0.folders.append(folder) }
+                submenu = .notes(.folder(folder.id))
             }
         }
-        self.naming = nil
     }
 
     private func showUndoNotice(_ action: @escaping () -> Void) {
@@ -554,7 +640,9 @@ private struct MarkdownSourcePanel: View {
             HStack {
                 Button("Cancel") { finish(nil) }.frame(minHeight: 44)
                 Spacer()
-                Text("Markdown source").font(.headline).accessibilityAddTraits(.isHeader)
+                Text("Markdown source").font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Save") { finish(draft) }.frame(minHeight: 44)
                     .accessibilityIdentifier("saveMarkdownSource")
@@ -564,7 +652,6 @@ private struct MarkdownSourcePanel: View {
             SourceTextView(text: $draft)
                 .padding(10)
         }
-        .interactiveDismissDisabled()
     }
 }
 

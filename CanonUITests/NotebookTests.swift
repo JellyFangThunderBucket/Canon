@@ -150,18 +150,32 @@ final class NotebookTests: XCTestCase {
         let prose = app.textViews["proseEditor"]
         XCTAssertTrue(prose.waitForExistence(timeout: 8))
         XCTAssertEqual(prose.value as? String, "Underlined and bold")
-        app.buttons["notebookDrawer"].tap()
+        let notebookButton = app.buttons["notebookDrawer"]
+        let toolbarBottom = notebookButton.frame.maxY
+        notebookButton.tap()
         let newFolder = app.buttons["New folder"]
         XCTAssertTrue(newFolder.waitForExistence(timeout: 5))
         XCTAssertTrue((250...280).contains(newFolder.frame.width))
         XCTAssertLessThan(newFolder.frame.maxY, app.frame.maxY * 0.70)
-        record("Notebook compact")
+        XCTAssertGreaterThan(newFolder.frame.minX, app.frame.minX)
+        XCTAssertGreaterThan(app.staticTexts["Notebook"].frame.minY, toolbarBottom)
+        record("Notebook floating")
+        let recent = app.buttons["Recent notes"]
+        let recentBottom = recent.frame.maxY
+        recent.tap()
+        let noteRow = app.buttons["noteRow-Untitled"]
+        XCTAssertTrue(noteRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["All notes"].exists)
+        XCTAssertGreaterThan(noteRow.frame.minX, newFolder.frame.minX)
+        XCTAssertLessThan(noteRow.frame.minY, recentBottom + 44)
+        record("Notebook submenu")
         app.buttons["closeDrawer"].tap()
 
         app.buttons["actionsDrawer"].tap()
         XCTAssertTrue(app.buttons["Rename note"].waitForExistence(timeout: 5))
         XCTAssertTrue((250...280).contains(app.buttons["Rename note"].frame.width))
-        record("Actions compact")
+        XCTAssertLessThan(app.buttons["Rename note"].frame.maxX, app.frame.maxX)
+        record("Actions floating")
         app.buttons["Markdown source"].tap()
         let source = app.textViews["markdownSource"]
         XCTAssertTrue(source.waitForExistence(timeout: 5))
@@ -198,7 +212,7 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(app.buttons["Rename folder"].waitForExistence(timeout: 5))
         app.buttons["Rename folder"].tap()
         commitName("Projects", replacing: "Drafts", in: app)
-        app.buttons["New note"].tap()
+        app.buttons["New note in folder"].tap()
         XCTAssertTrue(app.textViews["proseEditor"].waitForExistence(timeout: 5))
         app.buttons["actionsDrawer"].tap()
         app.buttons["Rename note"].tap()
@@ -264,13 +278,13 @@ final class NotebookTests: XCTestCase {
         app.buttons["closePanel"].tap()
     }
     private func commitName(_ value: String, replacing old: String = "", in app: XCUIApplication) {
-        let input = app.alerts.textFields.firstMatch
+        let input = app.textFields["nameEntry"]
         XCTAssertTrue(input.waitForExistence(timeout: 5))
         input.tap()
         let quickPath = app.buttons["Continue"]
         if quickPath.exists { quickPath.tap() }
         input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + value)
-        app.alerts.buttons["Save"].tap()
+        app.buttons["Save"].tap()
     }
     private func record(_ name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
