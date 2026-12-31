@@ -140,6 +140,7 @@ private final class BlockRow {
     var copyButton: UIButton?
     var codeScroll: UIScrollView?
     var minimumCodeWidth: NSLayoutConstraint?
+    weak var menuAnchor: UIButton?
 
     init(container: UIView, editor: WritingView) {
         self.container = container
@@ -159,6 +160,8 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
     private var redoHistory: [Snapshot] = []
     private var lastTyping: (id: UUID, time: TimeInterval)?
     private var editBookmark: EditorBookmark?
+    private var paperMenu: PaperMenu?
+    private weak var menuAnchor: UIView?
     private var inputChange: (block: UUID, range: NSRange, text: String)?
 
     struct EditorBookmark {
@@ -253,6 +256,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        positionPaperMenu()
         if scroll.bounds.height > 0, scroll.bounds.height != lastViewportHeight {
             lastViewportHeight = scroll.bounds.height
             scheduleCaretUpdate()
@@ -316,7 +320,6 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         card.layer.borderColor = Ink.border.resolvedColor(with: traitCollection).cgColor
         card.layer.borderWidth = 1 / UIScreen.main.scale
         card.clipsToBounds = true
-        card.addInteraction(UIContextMenuInteraction(delegate: self))
 
         let header = UIStackView()
         header.alignment = .center
@@ -371,8 +374,11 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         options.setImage(UIImage(systemName: "ellipsis"), for: .normal)
         options.accessibilityLabel = "Code block actions"
         options.accessibilityIdentifier = "codeBlockActions"
-        options.menu = codeMenu(block.id)
-        options.showsMenuAsPrimaryAction = true
+        options.addAction(UIAction { [weak self, weak options] _ in
+            guard let options else { return }
+            self?.showCodeMenu(block.id, from: options)
+        }, for: .touchUpInside)
+        header.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(codeHeaderPressed)))
         options.widthAnchor.constraint(equalToConstant: 44).isActive = true
         options.heightAnchor.constraint(equalToConstant: 44).isActive = true
 
@@ -408,6 +414,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         row.copyButton = copy
         row.codeScroll = codeScroll
         row.minimumCodeWidth = minimumCodeWidth
+        row.menuAnchor = options
         return row
     }
 
@@ -519,6 +526,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
 
     func suspendEditing() -> EditorBookmark? {
         let position = bookmark()
+        dismissPaperMenu()
         view.endEditing(true)
         return position
     }
@@ -669,6 +677,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
     func textViewDidChange(_ textView: UITextView) {
         guard !adjustingText, let editor = textView as? WritingView, editor.markedTextRange == nil,
               let index = blockIndex(editor.blockID) else { return }
+        dismissPaperMenu()
         switch note.blocks[index].content {
         case .prose:
             guard let projection = editor.projection,
@@ -882,10 +891,19 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
             fence.accessibilityLabel = forCode ? "Exit code block" : "Insert code block"
             fence.accessibilityIdentifier = forCode ? "exitCodeBlock" : "insertCodeBlock"
         }
-        let format = UIBarButtonItem(title: "Aa", menu: formattingMenu())
-        format.accessibilityLabel = "Format text"
-        format.accessibilityIdentifier = "formatText"
-        format.isEnabled = !forCode
+        let aa = UIButton(type: .system)
+        aa.setTitle("Aa", for: .normal)
+        aa.tintColor = Ink.accent
+        aa.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        aa.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        aa.accessibilityLabel = "Format text"
+        aa.accessibilityIdentifier = "formatText"
+        aa.isEnabled = !forCode
+        aa.addAction(UIAction { [weak self, weak aa] _ in
+            guard let aa else { return }
+            self?.showFormattingMenu(from: aa)
+        }, for: .touchUpInside)
+        let format = UIBarButtonItem(customView: aa)
         let undo = UIBarButtonItem(image: UIImage(systemName: "arrow.uturn.backward"), style: .plain,
                                    target: self, action: #selector(undoEdit))
         undo.accessibilityLabel = "Undo"
@@ -929,23 +947,88 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         focusSoon(code.id, at: selection.utf16.count)
     }
 
-    private func formattingMenu() -> UIMenu {
-        func group(_ name: String, _ formats: [NoteFormatting]) -> UIMenu {
-            UIMenu(title: name, children: formats.map { format in
-                UIAction(title: format.label, image: UIImage(systemName: format.symbol),
-                         identifier: UIAction.Identifier("format-" + format.rawValue)) { [weak self] _ in
-                    self?.applyFormatting(format)
+    private func showFormattingMenu(from anchor: UIView) {
+        if paperMenu != nil { dismissPaperMenu(); return }
+        func group(_ title: String, _ icon: String, _ formats: [NoteFormatting]) -> PaperMenu.Item {
+            PaperMenu.Item(title: title, symbol: icon, accessory: "chevron.right") { [weak self, weak anchor] in
+                guard let self, let anchor else { return }
+                let back = PaperMenu.Item(title: "Back", symbol: "chevron.left") { [weak self, weak anchor] in
+                    self?.dismissPaperMenu()
+                    if let anchor { self?.showFormattingMenu(from: anchor) }
                 }
-            })
+                self.paperMenu?.replaceItems([back] + formats.map { format in
+                    PaperMenu.Item(title: format.label, symbol: format.symbol) { [weak self] in
+                        self?.dismissPaperMenu()
+                        self?.applyFormatting(format)
+                    }
+                })
+                self.positionPaperMenu()
+                UIAccessibility.post(notification: .layoutChanged, argument: self.paperMenu)
+            }
         }
-        return UIMenu(children: [
-            group("Inline", [.bold, .italic, .underline, .strikethrough, .inlineCode]),
-            group("Paragraph", [.title, .heading, .subheading, .blockquote, .divider]),
-            group("Lists", [.bulletedList, .numberedList, .checklist])
-        ])
+        showPaperMenu([
+            group("Inline", "textformat", [.bold, .italic, .underline, .strikethrough, .inlineCode]),
+            group("Paragraph", "paragraph", [.title, .heading, .subheading, .blockquote, .divider]),
+            group("Lists", "list.bullet", [.bulletedList, .numberedList, .checklist])
+        ], from: anchor)
     }
 
-    @objc private func dismissKeyboard() { view.endEditing(true) }
+    private func showPaperMenu(_ items: [PaperMenu.Item], from anchor: UIView) {
+        dismissPaperMenu()
+        let menu = PaperMenu(items: items)
+        menu.frame = view.bounds
+        menu.dismiss = { [weak self] in self?.dismissPaperMenu() }
+        paperMenu = menu
+        menuAnchor = anchor
+        view.addSubview(menu)
+        positionPaperMenu()
+        UIAccessibility.post(notification: .layoutChanged, argument: menu)
+    }
+
+    private func positionPaperMenu() {
+        guard let paperMenu, let anchor = menuAnchor, let anchorWindow = anchor.window,
+              let targetWindow = view.window else { return }
+        let reference = anchor.convert(anchor.bounds, to: anchorWindow)
+        let windowRect = targetWindow.convert(reference, from: anchorWindow)
+        let rect = view.convert(windowRect, from: targetWindow)
+        var visible = view.bounds.insetBy(dx: 8, dy: 6)
+        let keyboardTop = view.keyboardLayoutGuide.layoutFrame.minY
+        if keyboardTop > 0 { visible.size.height = min(visible.height, keyboardTop - visible.minY - 6) }
+        paperMenu.position(near: rect, in: visible)
+    }
+
+    private func dismissPaperMenu() {
+        guard let menu = paperMenu else { return }
+        paperMenu = nil
+        menuAnchor = nil
+        menu.removeFromSuperview()
+    }
+
+    @objc private func codeHeaderPressed(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began,
+              let (id, row) = rows.first(where: { $0.value.menuAnchor?.superview === gesture.view }),
+              let anchor = row.menuAnchor else { return }
+        showCodeMenu(id, from: anchor)
+    }
+
+    private func showCodeMenu(_ id: UUID, from anchor: UIView) {
+        func item(_ title: String, _ symbol: String, destructive: Bool = false,
+                  _ action: @escaping (NotebookController) -> Void) -> PaperMenu.Item {
+            PaperMenu.Item(title: title, symbol: symbol, destructive: destructive) { [weak self] in
+                guard let self else { return }
+                self.dismissPaperMenu()
+                action(self)
+            }
+        }
+        showPaperMenu([
+            item("Copy", "doc.on.doc") { $0.copyCode(id) },
+            item("Change language", "textformat") { $0.editLanguage(id) },
+            item("Duplicate block", "plus.square.on.square") { $0.duplicateCode(id) },
+            item("Delete block", "trash", destructive: true) { $0.removeCode(id) }
+        ], from: anchor)
+    }
+
+    @objc private func dismissKeyboard() { dismissPaperMenu(); view.endEditing(true) }
 
     @objc private func tapPaper(_ gesture: UITapGestureRecognizer) {
         guard let last = note.blocks.last, let row = rows[last.id] else { return }
@@ -1070,23 +1153,5 @@ extension NotebookController: UIGestureRecognizerDelegate {
             candidate = view.superview
         }
         return true
-    }
-}
-
-
-extension NotebookController: UIContextMenuInteractionDelegate {
-    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
-                                configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
-        guard let id = rows.first(where: { $0.value.container === interaction.view })?.key else { return nil }
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in self?.codeMenu(id) }
-    }
-
-    private func codeMenu(_ id: UUID) -> UIMenu {
-        UIMenu(children: [
-            UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in self?.copyCode(id) },
-            UIAction(title: "Change language", image: UIImage(systemName: "textformat")) { [weak self] _ in self?.editLanguage(id) },
-            UIAction(title: "Duplicate block", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in self?.duplicateCode(id) },
-            UIAction(title: "Delete block", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in self?.removeCode(id) }
-        ])
     }
 }

@@ -247,7 +247,7 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(changeLanguage.waitForExistence(timeout: 5))
         XCTAssertTrue(app.frame.contains(changeLanguage.frame))
         record("Landscape code contextual menu")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.12)).tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.75)).tap()
         XCUIDevice.shared.orientation = .portrait
 
         app.buttons["actionsDrawer"].tap()
