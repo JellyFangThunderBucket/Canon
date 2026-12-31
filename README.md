@@ -1,6 +1,6 @@
 <div align="center">
 
-# canon.
+# Kanon.
 
 **Knowledge worth keeping.**
 
