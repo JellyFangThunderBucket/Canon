@@ -84,7 +84,10 @@ final class NotebookTests: XCTestCase {
         ```
         """
         app.launch()
-        XCTAssertTrue(app.textViews.matching(identifier: "codeEditor").firstMatch.waitForExistence(timeout: 8))
+        let codeEditors = app.textViews.matching(identifier: "codeEditor")
+        XCTAssertTrue(codeEditors.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertGreaterThan(codeEditors.element(boundBy: 1).frame.height,
+                             codeEditors.firstMatch.frame.height + 12)
         record("Editor")
         app.buttons["notebookDrawer"].tap()
         XCTAssertTrue(app.buttons["All notes"].waitForExistence(timeout: 5))

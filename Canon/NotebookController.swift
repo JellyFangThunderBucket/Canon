@@ -41,6 +41,8 @@ private final class WritingView: UITextView {
         if isCode {
             disableSmartInput()
             textContainer.widthTracksTextView = true
+            textContainer.heightTracksTextView = false
+            textContainer.size.height = CGFloat.greatestFiniteMagnitude
         } else {
             autocorrectionType = settings.correction ? .yes : .no
             spellCheckingType = settings.spelling ? .yes : .no
@@ -88,10 +90,19 @@ private final class WritingView: UITextView {
             return max(ceil(Ink.body(settings).lineHeight) + 6,
                        ceil(sizeThatFits(CGSize(width: max(1, bounds.width), height: CGFloat.greatestFiniteMagnitude)).height))
         }
-        layoutManager.ensureLayout(for: textContainer)
-        let lastLine = max(layoutManager.usedRect(for: textContainer).maxY,
-                           layoutManager.extraLineFragmentRect.maxY)
-        return ceil(max(Ink.code(settings).lineHeight, lastLine)) + textContainerInset.top + textContainerInset.bottom
+        let width = max(1, bounds.width - textContainerInset.left - textContainerInset.right)
+        // Measure all line fragments independently of the scroll view's previous viewport height.
+        let container = NSTextContainer(size: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        let layout = NSLayoutManager()
+        let storage = NSTextStorage(attributedString: attributedText ?? NSAttributedString(string: ""))
+        storage.addLayoutManager(layout)
+        layout.addTextContainer(container)
+        layout.ensureLayout(for: container)
+        let lastLine = max(layout.usedRect(for: container).maxY, layout.extraLineFragmentRect.maxY)
+        let lineCount = (text ?? "").split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count
+        let minimum = CGFloat(max(1, lineCount)) * Ink.code(settings).lineHeight
+        return ceil(max(minimum, lastLine)) + textContainerInset.top + textContainerInset.bottom
     }
 }
 
