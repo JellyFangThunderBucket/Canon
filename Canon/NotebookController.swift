@@ -25,7 +25,7 @@ private final class WritingView: UITextView {
         alwaysBounceVertical = false
         showsVerticalScrollIndicator = false
         showsHorizontalScrollIndicator = isCode
-        directionalLockEnabled = true
+        isDirectionalLockEnabled = true
         contentInsetAdjustmentBehavior = .never
         keyboardDismissMode = .none
         accessibilityIdentifier = isCode ? "codeEditor" : "proseEditor"
@@ -34,7 +34,7 @@ private final class WritingView: UITextView {
             disableSmartInput()
             textContainer.widthTracksTextView = false
             textContainer.heightTracksTextView = false
-            textContainer.size = CGSize(width: 1_000_000, height: .greatestFiniteMagnitude)
+            textContainer.size = CGSize(width: 1_000_000, height: CGFloat.greatestFiniteMagnitude)
         }
     }
 
@@ -61,7 +61,7 @@ private final class WritingView: UITextView {
     func measuredHeight() -> CGFloat {
         if !isCode {
             return max(ceil(Ink.body.lineHeight) + 6,
-                       ceil(sizeThatFits(CGSize(width: max(1, bounds.width), height: .greatestFiniteMagnitude)).height))
+                       ceil(sizeThatFits(CGSize(width: max(1, bounds.width), height: CGFloat.greatestFiniteMagnitude)).height))
         }
         layoutManager.ensureLayout(for: textContainer)
         let lastLine = max(layoutManager.usedRect(for: textContainer).maxY,
@@ -146,6 +146,11 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         scroll.addGestureRecognizer(tap)
         pendingLanguageID = initialFocusID
         reconcile()
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (controller: NotebookController, _: UITraitCollection) in
+            for block in controller.note.blocks {
+                if let row = controller.rows[block.id] { controller.render(block, in: row, replacing: false) }
+            }
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -168,14 +173,6 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
     }
 
     private var lastViewportHeight: CGFloat = 0
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        guard previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory else { return }
-        for block in note.blocks {
-            if let row = rows[block.id] { render(block, in: row, replacing: false) }
-        }
-    }
 
     private func blockIndex(_ id: UUID) -> Int? {
         note.blocks.firstIndex { $0.id == id }
@@ -251,7 +248,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         field.smartInsertDeleteType = .no
         field.returnKeyType = .continue
         field.accessibilityIdentifier = "fenceLanguage"
-        field.inputAccessoryView = toolbar(forCode: true)
+        field.inputAccessoryView = toolbar(forCode: true, pending: true)
         field.delegate = self
         field.addAction(UIAction { [weak self, weak field] _ in
             guard let self, let index = self.blockIndex(block.id), let field,
@@ -292,11 +289,11 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         return row
     }
 
-    private func render(_ block: NoteBlock, in row: BlockRow, replacing: Bool) {
+    private func render(_ block: NoteBlock, in row: BlockRow, replacing: Bool, proseEditing: Bool? = nil) {
         let editor = row.editor
         switch block.content {
         case .prose(let source):
-            let editing = editor.isFirstResponder
+            let editing = proseEditing ?? editor.isFirstResponder
             let projection = ProseInk.render(source, editing: editing)
             if !editing || !replacing || editor.text != source {
                 setText(projection.attributed, in: editor)
@@ -394,7 +391,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         guard let editor = textView as? WritingView else { return }
         if activeEditor === editor { activeEditor = nil }
         if !editor.isCode, let index = blockIndex(editor.blockID), let row = rows[editor.blockID] {
-            render(note.blocks[index], in: row, replacing: true)
+            render(note.blocks[index], in: row, replacing: true, proseEditing: false)
         }
     }
 
@@ -441,8 +438,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         if editor.isCode {
             guard text == "`" || text == "```" else { return true }
             let parts = MarkdownNote.lines(around: inserted, in: candidate)
-            guard case .code(let fence) = note.blocks[index].content,
-                  MarkdownNote.isClosing(parts.line, minimum: fence.ticks.count) else { return true }
+            guard MarkdownNote.isClosing(parts.line) else { return true }
             exitCode(index, before: parts.before, closingLine: parts.line, after: parts.after)
             return false
         }
@@ -554,7 +550,10 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
             fence.closingBreak = separator
         }
         if let closingLine {
-            fence.closing = closingLine + (fence.openingBreak.isEmpty ? "\n" : fence.openingBreak)
+            let ticks = closingLine.prefix(while: { $0 == "`" })
+            let closing = ticks.count >= fence.ticks.count ? closingLine
+                : fence.ticks + closingLine.dropFirst(ticks.count)
+            fence.closing = closing + (fence.openingBreak.isEmpty ? "\n" : fence.openingBreak)
         }
         fence.finish()
         note.blocks[index].content = .code(fence)
@@ -562,7 +561,8 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         let next = index + 1
         let id: UUID
         if next < note.blocks.count, case .prose(let existing) = note.blocks[next].content {
-            note.blocks[next].content = .prose(after + existing)
+            let separator = !after.isEmpty && !existing.isEmpty && after.last?.isNewline != true ? "\n" : ""
+            note.blocks[next].content = .prose(after + separator + existing)
             id = note.blocks[next].id
         } else {
             let prose = NoteBlock(content: .prose(after))
@@ -574,21 +574,25 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         focusSoon(id)
     }
 
-    private func toolbar(forCode: Bool) -> UIToolbar {
+    private func toolbar(forCode: Bool, pending: Bool = false) -> UIToolbar {
         let bar = UIToolbar()
         bar.tintColor = Ink.green
         bar.sizeToFit()
         let fence = UIBarButtonItem(image: UIImage(systemName: "chevron.left.forwardslash.chevron.right"),
                                     style: .plain, target: self, action: #selector(fenceButton))
-        fence.accessibilityLabel = forCode ? "Exit code block" : "Insert code block"
-        fence.accessibilityIdentifier = forCode ? "exitCodeBlock" : "insertCodeBlock"
+        if pending {
+            fence.accessibilityLabel = "Start writing code"
+        } else {
+            fence.accessibilityLabel = forCode ? "Exit code block" : "Insert code block"
+            fence.accessibilityIdentifier = forCode ? "exitCodeBlock" : "insertCodeBlock"
+        }
         let indent = UIBarButtonItem(image: UIImage(systemName: "increase.indent"),
                                      style: .plain, target: self, action: #selector(indentCode))
         indent.accessibilityLabel = "Indent"
         indent.accessibilityIdentifier = "indentCode"
         let spacer = UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)
         let done = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(dismissKeyboard))
-        bar.items = forCode ? [fence, indent, spacer, done] : [fence, spacer, done]
+        bar.items = forCode && !pending ? [fence, indent, spacer, done] : [fence, spacer, done]
         return bar
     }
 
