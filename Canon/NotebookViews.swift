@@ -300,6 +300,7 @@ struct Notebook: View {
                 VStack(spacing: 0) {
                     if case .folder(let id) = filter, let folder = store.data.folders.first(where: { $0.id == id }) {
                         ActionRow("New note", "square.and.pencil") { newNote(in: id) }
+                            .accessibilityLabel("New note in folder")
                         ActionRow("Rename folder", "pencil") { editName(.folder(id), initial: folder.name) }
                         GroupLabel("Notes")
                     }

@@ -208,7 +208,7 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(app.buttons["Rename folder"].waitForExistence(timeout: 5))
         app.buttons["Rename folder"].tap()
         commitName("Projects", replacing: "Drafts", in: app)
-        app.buttons["New note"].tap()
+        app.buttons["New note in folder"].tap()
         XCTAssertTrue(app.textViews["proseEditor"].waitForExistence(timeout: 5))
         app.buttons["actionsDrawer"].tap()
         app.buttons["Rename note"].tap()
