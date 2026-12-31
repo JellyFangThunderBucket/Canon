@@ -1,8 +1,8 @@
-# kanōn.
+# Kanōn.
 
-**Knowledge worth keeping.**
+**the rest of the world can take notes. This is Kanōn.**
 
-Kanōn is a native iPhone Markdown notebook. Type three backticks at the start of a line to open an editable code block. Enter an optional language and press Return. Type three closing backticks on their own line to move back to prose.
+Here, we are all authors holding a pen, whether we realize it or not. Every single day you wake up and you sign your name to every moment that you will live and breathe. That's extraordinary. What you write, deserves to be made important. No other life will ever be like yours. You are original. You are loved. We need you. I hope that when you use this, you are reminded of the things that I just said. Kanōn is not an app, you are Kanōn. 
 
 ## Kanōn 0.1.1
 
