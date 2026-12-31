@@ -7,7 +7,7 @@ staging="$(mktemp -d)"
 trap 'rm -rf "$staging"' EXIT
 
 xcodebuild \
-    -project Canon.xcodeproj -scheme Canon -configuration Release \
+    -project Canon.xcodeproj -scheme Kanon -configuration Release \
     -sdk iphoneos -destination 'generic/platform=iOS' \
     -derivedDataPath "$output_dir/DerivedData" \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \

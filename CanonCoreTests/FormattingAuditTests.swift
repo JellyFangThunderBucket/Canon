@@ -91,4 +91,29 @@ final class FormattingAuditTests: XCTestCase {
         XCTAssertEqual((projection.text as NSString).replacingCharacters(in: diff.range, with: diff.text), other)
         XCTAssertEqual(ProseMarkup(other).text, "a café z")
     }
+
+    func testFormattedPasteAndLiteralDelimiters() {
+        let markdown = ProseMarkup.markdownForPaste([
+            ("First * item", [.bold]), ("\nSecond", [.underline]), (" text", [])
+        ])
+        let paste = ProseMarkup(markdown)
+        XCTAssertEqual(paste.text, "First * item\nSecond text")
+        XCTAssertEqual(paste.styles(at: 0), [.bold])
+        XCTAssertEqual(paste.styles(at: 13), [.underline])
+        let nested = ProseMarkup("**before ``**`` after**")
+        XCTAssertEqual(nested.text, "before ** after")
+        XCTAssertEqual(nested.styles(at: 7), [.bold, .inlineCode])
+        XCTAssertEqual(ProseMarkup("file_one_two").text, "file_one_two")
+    }
+
+    func testParagraphDeletionAndSourceUnicodeNormalization() {
+        let projection = ProseMarkup("A\n# B")
+        XCTAssertEqual(projection.replacing(NSRange(location: 0, length: 2), with: "").text, "# B")
+        var note = MarkdownNote("é")
+        let id = note.blocks[0].id
+        note.replaceMarkdown("e\u{0301}")
+        XCTAssertEqual(note.blocks[0].id, id)
+        XCTAssertEqual(Array(note.markdown.utf8), Array("e\u{0301}".utf8))
+    }
+
 }

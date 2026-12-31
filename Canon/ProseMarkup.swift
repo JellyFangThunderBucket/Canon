@@ -229,7 +229,10 @@ struct ProseMarkup {
             .filter { NSMaxRange($0.display) <= range.location }.map { Fragment($0.text, $0.styles) }
         let after = Self.partition(tail.body, at: [NSMaxRange(range)])
             .filter { $0.display.location >= NSMaxRange(range) }.map { Fragment($0.text, $0.styles) }
-        let prefix = includesDecoration && line.display.location == range.location ? "" : line.prefix
+        let joinsAtParagraphStart = first != last && range.location <= line.start &&
+            NSMaxRange(range) == tail.display.location && replacement.isEmpty
+        let prefix = joinsAtParagraphStart ? tail.prefix :
+            (includesDecoration && line.display.location == range.location ? "" : line.prefix)
         let input = literal && desired.isEmpty ? Self.escaped(replacement) : replacement
         let inserted = Fragment(input, desired)
         let left = prefix + Self.serialize(before + [inserted])
@@ -295,9 +298,8 @@ struct ProseMarkup {
                 continue
             }
             guard let (closing, extra) = delimiters(marker), !marker.hasPrefix("</"),
-                  let end = matches[(i + 1)...].firstIndex(where: {
-                      $0.location > NSMaxRange(token) && source.substring(with: $0).lowercased() == closing
-                  }) else { i += 1; continue }
+                  let end = closingIndex(closing, after: i, in: matches, source: source,
+                                         literal: extra.contains(.inlineCode)) else { i += 1; continue }
             let close = matches[end]
             var inside = NSRange(location: NSMaxRange(token), length: close.location - NSMaxRange(token))
             let content = source.substring(with: inside)
@@ -328,6 +330,24 @@ struct ProseMarkup {
             i = end + 1
         }
         if cursor < NSMaxRange(range) { emit(NSRange(location: cursor, length: NSMaxRange(range) - cursor), styles) }
+    }
+
+    private static func closingIndex(_ marker: String, after index: Int, in matches: [NSRange],
+                                     source: NSString, literal: Bool) -> Int? {
+        var next = index + 1
+        while next < matches.count {
+            let token = source.substring(with: matches[next]).lowercased()
+            if token == marker, matches[next].location > NSMaxRange(matches[index]) { return next }
+            if !literal, token.first == "`",
+               let end = matches[(next + 1)...].firstIndex(where: {
+                   $0.location > NSMaxRange(matches[next]) && source.substring(with: $0) == token
+               }) {
+                next = end + 1
+            } else {
+                next += 1
+            }
+        }
+        return nil
     }
 
     private static func delimiters(_ marker: String) -> (String, Set<NoteFormatting>)? {

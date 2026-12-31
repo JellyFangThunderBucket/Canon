@@ -20,6 +20,6 @@ Here, we are all authors holding a pen, whether we realize it or not. Every sing
 2. Download **Kanon-0.1.2-unsigned** and extract the ZIP.
 3. Open `Kanon-0.1.2-unsigned.ipa` in SideStore on your iPhone for signing and installation.
 
-The macOS workflow builds an unsigned arm64 app for iOS 17 and later. For local development on a Mac, open `Canon.xcodeproj` and select the **Canon** scheme. Use `swift test` for model tests and `bash scripts/build-unsigned-ipa.sh` for an unsigned device build.
+The macOS workflow builds an unsigned arm64 app for iOS 17 and later. For local development on a Mac, open `Canon.xcodeproj` and select the **Kanon** scheme. Use `swift test` for model tests and `bash scripts/build-unsigned-ipa.sh` for an unsigned device build.
 
 [JellyFangThunderBucket](https://github.com/JellyFangThunderBucket)

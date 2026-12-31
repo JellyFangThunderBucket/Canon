@@ -51,7 +51,7 @@ jobs:
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
         run: |
-          xcodebuild -project Canon.xcodeproj -scheme Canon \
+          xcodebuild -project Canon.xcodeproj -scheme Kanon \
             -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
             -parallel-testing-enabled NO \
             -resultBundlePath "$RUNNER_TEMP/Canon.xcresult" \

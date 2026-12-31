@@ -64,6 +64,10 @@ struct NoteBlock: Identifiable, Codable, Equatable {
 
 struct MarkdownNote: Codable, Equatable {
     var blocks: [NoteBlock]
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.blocks == rhs.blocks && lhs.markdown.utf16.elementsEqual(rhs.markdown.utf16)
+    }
+
     var markdown: String {
         var source = ""
         for block in blocks {
@@ -130,7 +134,7 @@ struct MarkdownNote: Codable, Equatable {
         var replacements: [NoteBlock?] = Array(repeating: nil, count: parsed.count)
         // Preserve exact blocks first, even when source edits shift their positions.
         for index in parsed.indices {
-            if let match = unused.sorted().first(where: { blocks[$0].content == parsed[index] }) {
+            if let match = unused.sorted().first(where: { blocks[$0].content == parsed[index] && blocks[$0].content.markdown.utf16.elementsEqual(parsed[index].markdown.utf16) }) {
                 replacements[index] = blocks[match]
                 unused.remove(match)
             }
