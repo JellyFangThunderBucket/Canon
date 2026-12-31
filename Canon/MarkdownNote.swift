@@ -1,6 +1,6 @@
 import Foundation
 
-struct CodeFence: Equatable {
+struct CodeFence: Codable, Equatable {
     var ticks: String
     var info: String
     var openingBreak: String
@@ -45,7 +45,7 @@ struct CodeFence: Equatable {
     }
 }
 
-enum NoteContent: Equatable {
+enum NoteContent: Codable, Equatable {
     case prose(String)
     case code(CodeFence)
 
@@ -57,12 +57,12 @@ enum NoteContent: Equatable {
     }
 }
 
-struct NoteBlock: Identifiable, Equatable {
-    let id = UUID()
+struct NoteBlock: Identifiable, Codable, Equatable {
+    var id = UUID()
     var content: NoteContent
 }
 
-struct MarkdownNote {
+struct MarkdownNote: Codable, Equatable {
     var blocks: [NoteBlock]
     var markdown: String {
         var source = ""
@@ -73,6 +73,50 @@ struct MarkdownNote {
             source += text
         }
         return source
+    }
+
+    var isValid: Bool {
+        !blocks.isEmpty && Set(blocks.map(\.id)).count == blocks.count &&
+        MarkdownNote(markdown).markdown == markdown &&
+        blocks.allSatisfy { block in
+            guard case .code(let fence) = block.content else { return true }
+            return MarkdownNote.parse(fence.markdown).first == .code(fence)
+        }
+    }
+
+    var plainText: String {
+        blocks.map { block in
+            switch block.content {
+            case .code(let fence): return fence.text + (fence.closingBreak.isEmpty ? "\n" : fence.closingBreak)
+            case .prose(let text): return NoteFormatting.plain(text)
+            }
+        }.joined()
+    }
+
+    @discardableResult
+    mutating func removeCode(_ id: UUID) -> UUID? {
+        guard let index = blocks.firstIndex(where: { $0.id == id }),
+              case .code = blocks[index].content else { return nil }
+        blocks.remove(at: index)
+        if index > 0, index < blocks.count,
+           case .prose(let before) = blocks[index - 1].content, case .prose(let after) = blocks[index].content {
+            let separator = !before.isEmpty && !after.isEmpty && before.last?.isNewline != true ? "\n" : ""
+            blocks[index - 1].content = .prose(before + separator + after)
+            blocks.remove(at: index)
+            return blocks[index - 1].id
+        }
+        if blocks.isEmpty { blocks = [NoteBlock(content: .prose(""))] }
+        return blocks[min(index, blocks.count - 1)].id
+    }
+
+    mutating func duplicateCode(_ id: UUID) -> UUID? {
+        guard let index = blocks.firstIndex(where: { $0.id == id }),
+              case .code(var fence) = blocks[index].content else { return nil }
+        fence.finish()
+        blocks[index].content = .code(fence)
+        let copy = NoteBlock(content: .code(fence))
+        blocks.insert(copy, at: index + 1)
+        return copy.id
     }
 
     init(_ source: String) {
@@ -142,5 +186,32 @@ struct MarkdownNote {
         let ending = line.last.flatMap { $0.isNewline ? String($0) : nil } ?? ""
         return (source.substring(to: range.location), String(line.dropLast(ending.count)), ending,
                 source.substring(from: NSMaxRange(range)))
+    }
+}
+
+extension MarkdownNote {
+    func matches(_ query: String) -> [(block: UUID, range: NSRange, preview: String)] {
+        guard !query.isEmpty else { return [] }
+        var matches: [(UUID, NSRange, String)] = []
+        for block in blocks {
+            let text: NSString
+            switch block.content {
+            case .prose(let value): text = value as NSString
+            case .code(let fence): text = fence.text as NSString
+            }
+            var offset = 0
+            while offset < text.length, matches.count < 200 {
+                let match = text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive],
+                                       range: NSRange(location: offset, length: text.length - offset))
+                guard match.location != NSNotFound, match.length > 0 else { break }
+                let start = max(0, match.location - 45)
+                let end = min(text.length, NSMaxRange(match) + 65)
+                let context = text.rangeOfComposedCharacterSequences(for: NSRange(location: start, length: end - start))
+                let preview = text.substring(with: context).split(whereSeparator: \.isNewline).joined(separator: " ")
+                matches.append((block.id, match, preview))
+                offset = NSMaxRange(match)
+            }
+        }
+        return matches
     }
 }

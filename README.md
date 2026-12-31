@@ -1,75 +1,23 @@
-<div align="center">
-
-# Kanon.
+# kanōn.
 
 **Knowledge worth keeping.**
 
-![Platform](https://img.shields.io/badge/platform-iOS-702632)
-![Language](https://img.shields.io/badge/language-Swift-F05138)
-![Version](https://img.shields.io/badge/version-0.1.0-702632)
-![Status](https://img.shields.io/badge/status-in_development-orange)
+Kanōn is a native iPhone Markdown notebook. Type three backticks at the start of a line to open an editable code block. Enter an optional language and press Return. Type three closing backticks on their own line to move back to prose.
 
-</div>
+## Kanōn 0.1.1
 
-## About
+- Use the notebook drawer to create, search, pin, organize, and recover notes.
+- Use the actions drawer to find text, jump to or copy a code block, and export or share a note.
+- Use the keyboard accessory to insert a code block, format prose, and undo or redo edits. Long-press the code block header or use its actions button for Copy, Change language, Duplicate block, and Delete block. Backspace removes an empty code block.
+- Choose text sizes, appearance, and writing behavior in Settings. Export all notes as a JSON backup. Restoring a validated backup adds notes and folders and imports conflicting notes as copies.
+- On the first launch after upgrading, Kanōn imports the prototype’s local note with its exact Markdown content. The app retains its bundle identifier. Install the new IPA through the same SideStore setup used for the prototype.
 
-Canon is a native iOS notebook for curious minds.
+## Build and install from Windows
 
-Write naturally. Capture knowledge. Insert code without interrupting your thoughts.
+1. Open **Actions → Kanon iOS** and select a successful build.
+2. Download **Kanon-0.1.1-unsigned** and extract the ZIP.
+3. Open `Kanon-0.1.1-unsigned.ipa` in SideStore on your iPhone for signing and installation.
 
-Three backticks. A code box appears.
-
-## Features
-
-Planned for the initial release:
-
-- Live Markdown editing
-- Inline, editable code blocks
-- Syntax highlighting
-- Individual code-copy buttons
-- Local storage
-- Automatic saving
-- Markdown export
-- Offline functionality
-
-## Philosophy
-
-No accounts. No advertisements. No unnecessary complexity.
-
-Your notes. Your files. Your knowledge.
-
-## Development
-
-Built with Swift and SwiftUI.
-
-## Author
+The macOS workflow builds an unsigned arm64 app for iOS 17 and later. For local development on a Mac, open `Canon.xcodeproj` and select the **Canon** scheme. Use `swift test` for model tests and `bash scripts/build-unsigned-ipa.sh` for an unsigned device build.
 
 [JellyFangThunderBucket](https://github.com/JellyFangThunderBucket)
-
-## Canon 0.1.0
-
-Canon opens to a single local note. Type three backticks at the start of a line
-to open a code box. Enter a language or leave it blank, then press Return.
-Three backticks alone on a code line send the cursor back to prose. Use the
-keyboard’s code button to insert a box, or to leave one without typing a fence.
-Tap any text to edit it. Tap a code box’s language to change its highlighting.
-
-Use Markdown headings, lists, bold, italics, and inline backticks to structure
-prose. Formatting is rendered next to the live code boxes. The prose section
-under the caret exposes its Markdown markers so you can change them in place.
-Use the share button to export the current source as `Canon.md`.
-
-### Build from GitHub on Windows
-
-1. Open **Actions → Canon iOS** and select a run. To start a new run, use
-   **Run workflow** once the workflow is on the default branch.
-2. Download **Canon-0.1.0-unsigned** from the run’s artifacts and extract the
-   ZIP. The file inside is `Canon-0.1.0-unsigned.ipa`.
-3. On the iPhone, open the IPA in a configured SideStore installation for signing
-   and installation. If prompted, enable Developer Mode. Canon’s build uses
-   neither an Apple signing certificate nor a paid developer membership.
-
-Canon targets iPhone on iOS 17 and later. On a Mac with Xcode, open
-`Canon.xcodeproj` and choose the shared **Canon** scheme to run in Simulator.
-Run `swift test` for the Markdown model tests or
-`bash scripts/build-unsigned-ipa.sh` to produce the unsigned device archive.

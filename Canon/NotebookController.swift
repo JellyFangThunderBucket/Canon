@@ -4,19 +4,22 @@ private final class WritingView: UITextView {
     let blockID: UUID
     let isCode: Bool
     var projection: ProseInk?
+    var removeWhenEmpty: (() -> Bool)?
+    var settings: EditorSettings
     var widthChanged: (() -> Void)?
     private var previousWidth: CGFloat = 0
 
-    init(id: UUID, isCode: Bool) {
+    init(id: UUID, isCode: Bool, settings: EditorSettings) {
         self.blockID = id
         self.isCode = isCode
+        self.settings = settings
         super.init(frame: .zero, textContainer: nil)
         // Explicitly use TextKit 1 for unwrapped lines and line-fragment measurement.
         _ = layoutManager
         backgroundColor = .clear
-        tintColor = Ink.green
+        tintColor = Ink.accent
         textColor = Ink.text
-        font = isCode ? Ink.code : Ink.body
+        font = isCode ? Ink.code(settings) : Ink.body(settings)
         translatesAutoresizingMaskIntoConstraints = false
         textContainer.lineFragmentPadding = 0
         textContainerInset = isCode ? UIEdgeInsets(top: 5, left: 14, bottom: 12, right: 14)
@@ -30,12 +33,29 @@ private final class WritingView: UITextView {
         keyboardDismissMode = .none
         accessibilityIdentifier = isCode ? "codeEditor" : "proseEditor"
         accessibilityLabel = isCode ? "Code" : "Note text"
+        configure(settings)
+    }
+
+    func configure(_ settings: EditorSettings) {
+        self.settings = settings
         if isCode {
             disableSmartInput()
-            textContainer.widthTracksTextView = false
+            textContainer.widthTracksTextView = settings.wrapCode
             textContainer.heightTracksTextView = false
-            textContainer.size = CGSize(width: 1_000_000, height: CGFloat.greatestFiniteMagnitude)
+            let width = settings.wrapCode ? max(1, bounds.width - textContainerInset.left - textContainerInset.right) : 1_000_000
+            textContainer.size = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+            showsHorizontalScrollIndicator = !settings.wrapCode
+            if settings.wrapCode { contentOffset = .zero }
+        } else {
+            autocorrectionType = settings.correction ? .yes : .no
+            spellCheckingType = settings.spelling ? .yes : .no
+            autocapitalizationType = settings.capitalization ? .sentences : .none
         }
+    }
+
+    override func deleteBackward() {
+        if isCode && text.isEmpty && removeWhenEmpty?() == true { return }
+        super.deleteBackward()
     }
 
     @available(*, unavailable)
@@ -60,13 +80,13 @@ private final class WritingView: UITextView {
 
     func measuredHeight() -> CGFloat {
         if !isCode {
-            return max(ceil(Ink.body.lineHeight) + 6,
+            return max(ceil(Ink.body(settings).lineHeight) + 6,
                        ceil(sizeThatFits(CGSize(width: max(1, bounds.width), height: CGFloat.greatestFiniteMagnitude)).height))
         }
         layoutManager.ensureLayout(for: textContainer)
         let lastLine = max(layoutManager.usedRect(for: textContainer).maxY,
                            layoutManager.extraLineFragmentRect.maxY)
-        return ceil(max(Ink.code.lineHeight, lastLine)) + textContainerInset.top + textContainerInset.bottom
+        return ceil(max(Ink.code(settings).lineHeight, lastLine)) + textContainerInset.top + textContainerInset.bottom
     }
 }
 
@@ -88,7 +108,26 @@ private final class BlockRow {
 
 final class NotebookController: UIViewController, UITextViewDelegate, UITextFieldDelegate {
     private var note: MarkdownNote
-    private let onChange: (String) -> Void
+    private let onChange: (MarkdownNote) -> Void
+    private var settings: EditorSettings
+    var requestFormatting: (() -> Void)?
+    var blockWasDeleted: ((@escaping () -> Void) -> Void)?
+    private var lastSaved: MarkdownNote
+    private var undoHistory: [Snapshot] = []
+    private var redoHistory: [Snapshot] = []
+    private var lastTyping: (id: UUID, time: TimeInterval)?
+    private var editBookmark: EditorBookmark?
+
+    struct EditorBookmark {
+        let block: UUID
+        let range: NSRange
+        var language = false
+    }
+
+    private struct Snapshot {
+        let document: MarkdownNote
+        let selection: EditorBookmark?
+    }
     private let scroll = UIScrollView()
     private let stack = UIStackView()
     private var rows: [UUID: BlockRow] = [:]
@@ -104,8 +143,10 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         }
     }
 
-    init(source: String, onChange: @escaping (String) -> Void) {
-        note = MarkdownNote(source)
+    init(document: MarkdownNote, settings: EditorSettings, onChange: @escaping (MarkdownNote) -> Void) {
+        note = document
+        lastSaved = document
+        self.settings = settings
         self.onChange = onChange
         super.init(nibName: nil, bundle: nil)
     }
@@ -125,7 +166,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
 
         stack.axis = .vertical
         stack.alignment = .fill
-        stack.spacing = 10
+        stack.spacing = 5
         stack.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -133,7 +174,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
             scroll.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 12),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 8),
             stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24),
             stack.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 22),
             stack.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -22),
@@ -146,9 +187,12 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         scroll.addGestureRecognizer(tap)
         pendingLanguageID = initialFocusID
         reconcile()
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (controller: NotebookController, _: UITraitCollection) in
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self]) { (controller: NotebookController, _: UITraitCollection) in
             for block in controller.note.blocks {
-                if let row = controller.rows[block.id] { controller.render(block, in: row, replacing: false) }
+                if let row = controller.rows[block.id] {
+                    row.container.layer.borderColor = Ink.border.resolvedColor(with: controller.traitCollection).cgColor
+                    controller.render(block, in: row, replacing: false)
+                }
             }
         }
     }
@@ -204,9 +248,10 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
     private func makeRow(_ block: NoteBlock) -> BlockRow {
         let isCode: Bool
         if case .code = block.content { isCode = true } else { isCode = false }
-        let editor = WritingView(id: block.id, isCode: isCode)
+        let editor = WritingView(id: block.id, isCode: isCode, settings: settings)
         editor.delegate = self
-        editor.inputAccessoryView = toolbar(forCode: isCode)
+        editor.inputAccessoryView = settings.toolbar ? toolbar(forCode: isCode) : nil
+        editor.removeWhenEmpty = { [weak self] in self?.removeCode(block.id) ?? false }
         editor.widthChanged = { [weak self, weak editor] in
             guard let self, let editor else { return }
             self.updateHeight(editor)
@@ -215,11 +260,12 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
 
         let card = UIView()
         card.backgroundColor = Ink.codePaper
-        card.layer.cornerRadius = 15
+        card.layer.cornerRadius = 5
         card.layer.cornerCurve = .continuous
-        card.layer.borderColor = Ink.border.cgColor
+        card.layer.borderColor = Ink.border.resolvedColor(with: traitCollection).cgColor
         card.layer.borderWidth = 1 / UIScreen.main.scale
         card.clipsToBounds = true
+        card.addInteraction(UIContextMenuInteraction(delegate: self))
 
         let header = UIStackView()
         header.alignment = .center
@@ -227,9 +273,9 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         header.translatesAutoresizingMaskIntoConstraints = false
 
         let label = UIButton(type: .system)
-        label.tintColor = Ink.text
+        label.tintColor = Ink.markup
         label.contentHorizontalAlignment = .leading
-        label.titleLabel?.font = .preferredFont(forTextStyle: .subheadline)
+        label.titleLabel?.font = .preferredFont(forTextStyle: .footnote)
         label.titleLabel?.adjustsFontForContentSizeCategory = true
         label.accessibilityIdentifier = "codeLanguage"
         label.addAction(UIAction { [weak self] _ in self?.editLanguage(block.id) }, for: .touchUpInside)
@@ -239,7 +285,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         field.font = .preferredFont(forTextStyle: .subheadline)
         field.adjustsFontForContentSizeCategory = true
         field.textColor = Ink.text
-        field.tintColor = Ink.green
+        field.tintColor = Ink.accent
         field.autocorrectionType = .no
         field.spellCheckingType = .no
         field.autocapitalizationType = .none
@@ -248,18 +294,19 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         field.smartInsertDeleteType = .no
         field.returnKeyType = .continue
         field.accessibilityIdentifier = "fenceLanguage"
-        field.inputAccessoryView = toolbar(forCode: true, pending: true)
+        field.inputAccessoryView = settings.toolbar ? toolbar(forCode: true, pending: true) : nil
         field.delegate = self
         field.addAction(UIAction { [weak self, weak field] _ in
             guard let self, let index = self.blockIndex(block.id), let field,
                   case .code(var fence) = self.note.blocks[index].content else { return }
-            fence.info = field.text ?? ""
+            self.editBookmark = self.bookmark()
+            fence.info = (field.text ?? "").filter { $0 != "`" && !$0.isNewline }
             self.note.blocks[index].content = .code(fence)
-            self.save()
+            self.save(typing: block.id)
         }, for: .editingChanged)
 
         let copy = UIButton(type: .system)
-        copy.tintColor = Ink.green
+        copy.tintColor = Ink.accent
         copy.setImage(UIImage(systemName: "document.on.document"), for: .normal)
         copy.accessibilityLabel = "Copy code"
         copy.accessibilityIdentifier = "copyCode"
@@ -267,9 +314,20 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         copy.widthAnchor.constraint(equalToConstant: 44).isActive = true
         copy.heightAnchor.constraint(equalToConstant: 44).isActive = true
 
+        let options = UIButton(type: .system)
+        options.tintColor = Ink.markup
+        options.setImage(UIImage(systemName: "ellipsis"), for: .normal)
+        options.accessibilityLabel = "Code block actions"
+        options.accessibilityIdentifier = "codeBlockActions"
+        options.menu = codeMenu(block.id)
+        options.showsMenuAsPrimaryAction = true
+        options.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        options.heightAnchor.constraint(equalToConstant: 44).isActive = true
+
         header.addArrangedSubview(label)
         header.addArrangedSubview(field)
         header.addArrangedSubview(copy)
+        header.addArrangedSubview(options)
         card.addSubview(header)
         card.addSubview(editor)
         NSLayoutConstraint.activate([
@@ -294,7 +352,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         switch block.content {
         case .prose(let source):
             let editing = proseEditing ?? editor.isFirstResponder
-            let projection = ProseInk.render(source, editing: editing)
+            let projection = ProseInk.render(source, editing: editing, settings: settings)
             if !editing || !replacing || editor.text != source {
                 setText(projection.attributed, in: editor)
             }
@@ -309,7 +367,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
             row.languageField?.isHidden = !isPending
             if row.languageField?.text != fence.info { row.languageField?.text = fence.info }
             row.copyButton?.isEnabled = !fence.text.isEmpty
-            setText(Ink.codeAttributes(fence.text, language: tag), in: editor)
+            setText(Ink.codeAttributes(fence.text, language: tag, settings: settings), in: editor)
         }
         updateHeight(editor)
     }
@@ -334,7 +392,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
             if editor.selectedRange != clamped { editor.selectedRange = clamped }
         }
         editor.typingAttributes = [
-            .font: editor.isCode ? Ink.code : Ink.body,
+            .font: editor.isCode ? Ink.code(settings) : Ink.body(settings),
             .foregroundColor: Ink.text
         ]
         adjustingText = wasAdjusting
@@ -346,7 +404,123 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         if row.height.constant != newHeight { row.height.constant = newHeight }
     }
 
-    private func save() { onChange(note.markdown) }
+    func applySettings(_ updated: EditorSettings) {
+        guard settings != updated else { return }
+        settings = updated
+        for block in note.blocks {
+            guard let row = rows[block.id] else { continue }
+            row.editor.configure(settings)
+            row.editor.inputAccessoryView = settings.toolbar ? toolbar(forCode: row.editor.isCode) : nil
+            row.languageField?.inputAccessoryView = settings.toolbar ? toolbar(forCode: true, pending: true) : nil
+            if row.editor.isFirstResponder { row.editor.reloadInputViews() }
+            if row.languageField?.isFirstResponder == true { row.languageField?.reloadInputViews() }
+            render(block, in: row, replacing: false)
+        }
+    }
+
+    func bookmark() -> EditorBookmark? {
+        if let pendingLanguageID, rows[pendingLanguageID]?.languageField?.isFirstResponder == true {
+            return EditorBookmark(block: pendingLanguageID, range: NSRange(location: 0, length: 0), language: true)
+        }
+        guard let editor = activeEditor, editor.isFirstResponder else { return nil }
+        return EditorBookmark(block: editor.blockID, range: editor.selectedRange)
+    }
+
+    func suspendEditing() -> EditorBookmark? {
+        let position = bookmark()
+        view.endEditing(true)
+        return position
+    }
+
+    func restoreEditing(_ position: EditorBookmark?) {
+        guard let position, let row = rows[position.block] else { return }
+        if position.language && pendingLanguageID == position.block {
+            row.languageField?.becomeFirstResponder()
+            return
+        }
+        focus(position.block, at: position.range.location)
+        let length = (row.editor.text ?? "").utf16.count
+        let location = min(position.range.location, length)
+        row.editor.selectedRange = NSRange(location: location, length: min(position.range.length, length - location))
+    }
+
+    func reveal(_ blockID: UUID, selection: NSRange? = nil) {
+        guard let row = rows[blockID] else { return }
+        if let selection {
+            restoreEditing(EditorBookmark(block: blockID, range: selection))
+        } else {
+            view.layoutIfNeeded()
+            scroll.scrollRectToVisible(row.container.convert(row.container.bounds, to: scroll).insetBy(dx: 0, dy: -14),
+                                       animated: !UIAccessibility.isReduceMotionEnabled)
+            UIAccessibility.post(notification: .layoutChanged, argument: row.editor)
+        }
+    }
+
+    func applyFormatting(_ format: NoteFormatting, at position: EditorBookmark?) {
+        guard let position, let index = blockIndex(position.block),
+              case .prose(let source) = note.blocks[index].content else { return }
+        let change = format.apply(to: source, selection: position.range)
+        editBookmark = position
+        note.blocks[index].content = .prose(change.text)
+        if let row = rows[position.block] { render(note.blocks[index], in: row, replacing: true) }
+        save()
+        restoreEditing(EditorBookmark(block: position.block, range: change.selection))
+    }
+
+    private func save(typing id: UUID? = nil) {
+        guard note != lastSaved else { editBookmark = nil; return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let continuing = id != nil && id == lastTyping?.id && now - (lastTyping?.time ?? 0) < 0.8
+        if !continuing {
+            undoHistory.append(Snapshot(document: lastSaved, selection: editBookmark ?? bookmark()))
+            if undoHistory.count > 60 { undoHistory.removeFirst() }
+        }
+        lastTyping = id.map { ($0, now) }
+        editBookmark = nil
+        redoHistory.removeAll()
+        lastSaved = note
+        onChange(note)
+        refreshHistoryButtons()
+    }
+
+    private func applyHistory(_ snapshot: Snapshot) {
+        let current = suspendEditing()
+        note = snapshot.document
+        lastSaved = note
+        pendingLanguageID = initialFocusID
+        lastTyping = nil
+        editBookmark = nil
+        reconcile()
+        onChange(note)
+        refreshHistoryButtons()
+        let requested = snapshot.selection ?? current
+        if let requested, rows[requested.block] != nil { restoreEditing(requested) }
+        else if current != nil, let first = note.blocks.first { focus(first.id) }
+    }
+
+    @objc private func undoEdit() {
+        guard let snapshot = undoHistory.popLast() else { return }
+        redoHistory.append(Snapshot(document: note, selection: bookmark()))
+        applyHistory(snapshot)
+    }
+
+    @objc private func redoEdit() {
+        guard let snapshot = redoHistory.popLast() else { return }
+        undoHistory.append(Snapshot(document: note, selection: bookmark()))
+        applyHistory(snapshot)
+    }
+
+    private func refreshHistoryButtons() {
+        for row in rows.values {
+            for bar in [row.editor.inputAccessoryView, row.languageField?.inputAccessoryView].compactMap({ $0 as? UIToolbar }) {
+                for item in bar.items ?? [] {
+                    if item.action == #selector(undoEdit) { item.isEnabled = !undoHistory.isEmpty }
+                    if item.action == #selector(redoEdit) { item.isEnabled = !redoHistory.isEmpty }
+                    if item.action == #selector(formatText) && !row.editor.isCode { item.isEnabled = true }
+                }
+            }
+        }
+    }
 
     private func showRawProse(in editor: WritingView) {
         guard let projection = editor.projection, let index = blockIndex(editor.blockID),
@@ -355,7 +529,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         let location = projection.sourceOffset(forDisplayOffset: selection.location)
         let end = projection.sourceOffset(forDisplayOffset: NSMaxRange(selection))
         editor.projection = nil
-        setText(ProseInk.render(source, editing: true).attributed, in: editor)
+        setText(ProseInk.render(source, editing: true, settings: settings).attributed, in: editor)
         editor.selectedRange = NSRange(location: location, length: end - location)
         updateHeight(editor)
     }
@@ -405,7 +579,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
             fence.replaceText(editor.text)
             note.blocks[index].content = .code(fence)
         }
-        save()
+        save(typing: editor.blockID)
         if let row = rows[editor.blockID] { render(note.blocks[index], in: row, replacing: false) }
         updateHeight(editor)
         scheduleCaretUpdate()
@@ -430,6 +604,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
             return false
         }
 
+        editBookmark = bookmark()
         let source = (editor.text ?? "") as NSString
         let candidate = source.replacingCharacters(in: range, with: text)
         let caret = range.location + text.utf16.count
@@ -576,23 +751,36 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
 
     private func toolbar(forCode: Bool, pending: Bool = false) -> UIToolbar {
         let bar = UIToolbar()
-        bar.tintColor = Ink.green
+        bar.tintColor = Ink.accent
         bar.sizeToFit()
-        let fence = UIBarButtonItem(image: UIImage(systemName: "chevron.left.forwardslash.chevron.right"),
-                                    style: .plain, target: self, action: #selector(fenceButton))
+        let fence = UIBarButtonItem(title: "```", style: .plain, target: self, action: #selector(fenceButton))
+        fence.setTitleTextAttributes([.font: UIFont.monospacedSystemFont(ofSize: 19, weight: .semibold)], for: .normal)
         if pending {
             fence.accessibilityLabel = "Start writing code"
         } else {
             fence.accessibilityLabel = forCode ? "Exit code block" : "Insert code block"
             fence.accessibilityIdentifier = forCode ? "exitCodeBlock" : "insertCodeBlock"
         }
-        let indent = UIBarButtonItem(image: UIImage(systemName: "increase.indent"),
-                                     style: .plain, target: self, action: #selector(indentCode))
-        indent.accessibilityLabel = "Indent"
-        indent.accessibilityIdentifier = "indentCode"
+        let format = UIBarButtonItem(title: "Aa", style: .plain, target: self, action: #selector(formatText))
+        format.accessibilityLabel = "Format text"
+        format.accessibilityIdentifier = "formatText"
+        format.isEnabled = !forCode
+        let undo = UIBarButtonItem(image: UIImage(systemName: "arrow.uturn.backward"), style: .plain,
+                                   target: self, action: #selector(undoEdit))
+        undo.accessibilityLabel = "Undo"
+        undo.accessibilityIdentifier = "editorUndo"
+        undo.isEnabled = !undoHistory.isEmpty
+        let redo = UIBarButtonItem(image: UIImage(systemName: "arrow.uturn.forward"), style: .plain,
+                                   target: self, action: #selector(redoEdit))
+        redo.accessibilityLabel = "Redo"
+        redo.accessibilityIdentifier = "editorRedo"
+        redo.isEnabled = !redoHistory.isEmpty
         let spacer = UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)
-        let done = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(dismissKeyboard))
-        bar.items = forCode && !pending ? [fence, indent, spacer, done] : [fence, spacer, done]
+        let done = UIBarButtonItem(image: UIImage(systemName: "keyboard.chevron.compact.down"), style: .plain,
+                                   target: self, action: #selector(dismissKeyboard))
+        done.accessibilityLabel = "Dismiss keyboard"
+        done.accessibilityIdentifier = "dismissKeyboard"
+        bar.items = [fence, format, spacer, undo, redo, done]
         return bar
     }
 
@@ -602,9 +790,10 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
             return
         }
         guard let editor = activeEditor, let index = blockIndex(editor.blockID) else { return }
-        if editor.isCode { exitCode(index); return }
+        if editor.isCode { editBookmark = bookmark(); exitCode(index); return }
 
         showRawProse(in: editor)
+        editBookmark = bookmark()
         let source = (editor.text ?? "") as NSString
         let range = editor.selectedRange
         var before = source.substring(to: range.location)
@@ -619,9 +808,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         focusSoon(code.id, at: selection.utf16.count)
     }
 
-    @objc private func indentCode() {
-        if activeEditor?.isCode == true { activeEditor?.insertText("\t") }
-    }
+    @objc private func formatText() { requestFormatting?() }
 
     @objc private func dismissKeyboard() { view.endEditing(true) }
 
@@ -644,6 +831,33 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
             if pendingLanguageID == last.id { beginCode(last.id, focusEditor: false) }
             exitCode(note.blocks.count - 1)
         }
+    }
+
+    @discardableResult
+    private func removeCode(_ id: UUID) -> Bool {
+        editBookmark = bookmark()
+        let wasEditing = activeEditor?.blockID == id || pendingLanguageID == id
+        let prior = blockIndex(id).flatMap { $0 > 0 ? note.blocks[$0 - 1].content.markdown.utf16.count : nil } ?? 0
+        guard let target = note.removeCode(id) else { return false }
+        if pendingLanguageID == id { pendingLanguageID = nil }
+        reconcile()
+        save()
+        let deletion = note
+        blockWasDeleted? { [weak self] in
+            guard let self, self.note == deletion else { return }
+            self.undoEdit()
+        }
+        if wasEditing { focusSoon(target, at: prior) }
+        UIAccessibility.post(notification: .announcement, argument: "Code block deleted. Undo is available.")
+        return true
+    }
+
+    private func duplicateCode(_ id: UUID) {
+        editBookmark = bookmark()
+        guard let duplicate = note.duplicateCode(id) else { return }
+        reconcile()
+        save()
+        reveal(duplicate)
     }
 
     private func copyCode(_ id: UUID) {
@@ -675,7 +889,8 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
                   let row = self.rows[id] else { return }
             let language = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if language != original.language {
-                fence.info = language.replacingOccurrences(of: "`", with: "")
+                self.editBookmark = self.bookmark()
+                fence.info = language.filter { $0 != "`" && !$0.isNewline }
                 self.note.blocks[index].content = .code(fence)
                 self.render(self.note.blocks[index], in: row, replacing: true)
                 self.save()
@@ -718,5 +933,23 @@ extension NotebookController: UIGestureRecognizerDelegate {
             candidate = view.superview
         }
         return true
+    }
+}
+
+
+extension NotebookController: UIContextMenuInteractionDelegate {
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        guard let id = rows.first(where: { $0.value.container === interaction.view })?.key else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in self?.codeMenu(id) }
+    }
+
+    private func codeMenu(_ id: UUID) -> UIMenu {
+        UIMenu(children: [
+            UIAction(title: "Copy", image: UIImage(systemName: "document.on.document")) { [weak self] _ in self?.copyCode(id) },
+            UIAction(title: "Change language", image: UIImage(systemName: "textformat")) { [weak self] _ in self?.editLanguage(id) },
+            UIAction(title: "Duplicate block", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in self?.duplicateCode(id) },
+            UIAction(title: "Delete block", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in self?.removeCode(id) }
+        ])
     }
 }

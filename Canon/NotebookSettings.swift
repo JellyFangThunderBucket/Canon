@@ -1,0 +1,103 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+@MainActor
+struct NotebookSettings: View {
+    @ObservedObject var store: NotebookStore
+    let close: () -> Void
+
+    @State private var importer = false
+    @State private var backup: NotebookData?
+    @State private var message: String?
+
+    var body: some View {
+        PanelFrame(title: "Settings", close: close) {
+            ScrollView {
+                VStack(spacing: 0) {
+                    GroupLabel("Appearance")
+                    HStack(spacing: 0) {
+                        ForEach(NotebookAppearance.allCases, id: \.self) { appearance in
+                            let selected = store.data.settings.appearance == appearance
+                            Button {
+                                store.change { $0.settings.appearance = appearance }
+                            } label: {
+                                Text(appearance.rawValue.capitalized)
+                                    .font(.subheadline.weight(selected ? .semibold : .regular))
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .background(selected ? Color(uiColor: Ink.accent).opacity(0.11) : Color.clear)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 5))
+                    .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(Color(uiColor: Ink.border)) }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 7)
+                    size("Text size", value: store.setting(\.textSize), range: 14...26)
+                    size("Code text size", value: store.setting(\.codeSize), range: 12...24)
+                    GroupLabel("Editor")
+                    toggle("Auto-capitalization for prose", store.setting(\.capitalization))
+                    toggle("Auto-correction for prose", store.setting(\.correction))
+                    toggle("Spell checking for prose", store.setting(\.spelling))
+                    toggle("Show keyboard toolbar", store.setting(\.toolbar))
+                    toggle("Wrap long code lines", store.setting(\.wrapCode))
+                    GroupLabel("Storage")
+                    ShareLink(item: ExportBackup(data: store.data), preview: SharePreview("Kanōn backup")) {
+                        ActionLabel("Export all notes", icon: "square.and.arrow.up")
+                    }
+                    .buttonStyle(.plain)
+                    ActionRow("Restore notes from backup", "arrow.down.document") { importer = true }
+                    GroupLabel("About")
+                    InfoRow("Kanōn", "JellyFangThunderBucket")
+                    InfoRow("Version", Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.1")
+                }
+                .padding(.bottom, 16)
+            }
+        }
+        .fileImporter(isPresented: $importer, allowedContentTypes: [.json]) { result in
+            do { backup = try NotebookData.importBackup(from: result.get()) }
+            catch {
+                if (error as? CocoaError)?.code != .userCancelled { message = error.localizedDescription }
+            }
+        }
+        .alert("Restore notes?", isPresented: Binding(get: { backup != nil }, set: { if !$0 { backup = nil } })) {
+            Button("Cancel", role: .cancel) { backup = nil }
+            Button("Restore notes") {
+                guard let backup else { return }
+                store.change { $0.merge(backup) }
+                self.backup = nil
+                message = "Backup restored."
+            }
+        } message: {
+            Text("This backup contains \(backup?.notes.count ?? 0) notes. Conflicting notes are imported as copies.")
+        }
+        .alert("Backup", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+            Button("OK", role: .cancel) { message = nil }
+        } message: { Text(message ?? "") }
+    }
+
+    private func toggle(_ title: String, _ value: Binding<Bool>) -> some View {
+        Toggle(title, isOn: value).font(.subheadline)
+            .frame(minHeight: 46)
+            .padding(.horizontal, 16)
+            .overlay(alignment: .bottom) { Rule().padding(.leading, 16) }
+    }
+
+    private func size(_ title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
+        Stepper(value: value, in: range, step: 1) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text("\(Int(value.wrappedValue)) pt")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(Color(uiColor: Ink.markup))
+            }
+        }
+        .font(.subheadline)
+        .frame(minHeight: 46)
+        .padding(.horizontal, 16)
+        .overlay(alignment: .bottom) { Rule().padding(.leading, 16) }
+    }
+}

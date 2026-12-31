@@ -42,7 +42,8 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(code.waitForExistence(timeout: 8))
         XCTAssertEqual(code.value as? String, "let answer = 42")
         XCTAssertEqual(following.value as? String, "Back to prose.")
-        XCTAssertTrue(app.buttons["exportMarkdown"].exists)
+        app.buttons["actionsDrawer"].tap()
+        XCTAssertTrue(app.buttons["Export Markdown"].waitForExistence(timeout: 5))
     }
 
     func testToolbarCreatesEditableCode() {
@@ -62,4 +63,81 @@ final class NotebookTests: XCTestCase {
         prose.typeText("next")
         XCTAssertEqual(prose.value as? String, "next")
     }
+
+    func testMigrationDrawersAndCodeIndex() {
+        let app = XCUIApplication()
+        app.launchEnvironment["CANON_TEST_NOTE_ID"] = UUID().uuidString
+        app.launchEnvironment["CANON_TEST_LEGACY_MARKDOWN"] = """
+        # Relative addresses
+
+        A **relative URL** points to a resource within the same site.
+
+        ```html
+        <img src="/assets/photo.jpg" alt="A photograph">
+        ```
+
+        To make it absolute, resolve it against a base address.
+
+        ```javascript
+        const url = new URL("/assets/photo.jpg", "https://example.com");
+        console.log(url.href);
+        ```
+        """
+        app.launch()
+        XCTAssertTrue(app.textViews.matching(identifier: "codeEditor").firstMatch.waitForExistence(timeout: 8))
+        record("Editor")
+        app.buttons["notebookDrawer"].tap()
+        XCTAssertTrue(app.buttons["All notes"].waitForExistence(timeout: 5))
+        record("Notebook drawer")
+        app.buttons["All notes"].tap()
+        XCTAssertTrue(app.buttons["noteRow-Untitled"].waitForExistence(timeout: 5))
+        app.buttons["notebookBack"].tap()
+        app.buttons["Search"].tap()
+        let search = app.textFields["searchNotes"]
+        search.tap()
+        search.typeText("photograph")
+        XCTAssertTrue(app.buttons["noteRow-Untitled"].exists)
+        app.buttons["noteRow-Untitled"].tap()
+
+        app.buttons["actionsDrawer"].tap()
+        XCTAssertTrue(app.buttons["Code blocks"].waitForExistence(timeout: 5))
+        record("Actions drawer")
+        app.buttons["Code blocks"].tap()
+        XCTAssertEqual(app.buttons.matching(identifier: "jumpToCode").count, 2)
+        app.buttons.matching(identifier: "indexCopyCode").firstMatch.tap()
+        app.buttons.matching(identifier: "jumpToCode").firstMatch.tap()
+        XCTAssertTrue(app.textViews.matching(identifier: "codeEditor").firstMatch.waitForExistence(timeout: 5))
+    }
+
+    func testDeleteUndoRedoAndFormatting() {
+        let app = XCUIApplication()
+        app.launchEnvironment["CANON_TEST_NOTE_ID"] = UUID().uuidString
+        app.launch()
+        let prose = app.textViews["proseEditor"]
+        XCTAssertTrue(prose.waitForExistence(timeout: 8))
+        prose.tap()
+        app.buttons["formatText"].tap()
+        XCTAssertTrue(app.buttons["format-bold"].waitForExistence(timeout: 8))
+        app.buttons["format-bold"].tap()
+        prose.typeText("Draft")
+        XCTAssertEqual(prose.value as? String, "**Draft**")
+        app.buttons["insertCodeBlock"].tap()
+        XCTAssertTrue(app.textViews["codeEditor"].waitForExistence(timeout: 5))
+        app.textViews["codeEditor"].typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(prose.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.textViews["codeEditor"].exists)
+        app.buttons["editorUndo"].tap()
+        XCTAssertTrue(app.textViews["codeEditor"].waitForExistence(timeout: 5))
+        app.buttons["editorRedo"].tap()
+        XCTAssertTrue(prose.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.textViews["codeEditor"].exists)
+    }
+
+    private func record(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
 }
