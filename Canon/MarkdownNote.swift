@@ -64,6 +64,10 @@ struct NoteBlock: Identifiable, Codable, Equatable {
 
 struct MarkdownNote: Codable, Equatable {
     var blocks: [NoteBlock]
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.blocks == rhs.blocks && lhs.markdown.utf16.elementsEqual(rhs.markdown.utf16)
+    }
+
     var markdown: String {
         var source = ""
         for block in blocks {
@@ -122,6 +126,33 @@ struct MarkdownNote: Codable, Equatable {
     init(_ source: String) {
         blocks = Self.parse(source).map { NoteBlock(content: $0) }
         if blocks.isEmpty { blocks = [NoteBlock(content: .prose(""))] }
+    }
+
+    mutating func replaceMarkdown(_ source: String) {
+        let parsed = Self.parse(source)
+        var unused = Set(blocks.indices)
+        var replacements: [NoteBlock?] = Array(repeating: nil, count: parsed.count)
+        // Preserve exact blocks first, even when source edits shift their positions.
+        for index in parsed.indices {
+            if let match = unused.sorted().first(where: { blocks[$0].content == parsed[index] && blocks[$0].content.markdown.utf16.elementsEqual(parsed[index].markdown.utf16) }) {
+                replacements[index] = blocks[match]
+                unused.remove(match)
+            }
+        }
+        for index in parsed.indices where replacements[index] == nil {
+            let content = parsed[index]
+            if unused.contains(index) {
+                let original = blocks[index]
+                switch (original.content, content) {
+                case (.prose, .prose), (.code, .code):
+                    replacements[index] = NoteBlock(id: original.id, content: content)
+                    unused.remove(index)
+                default: break
+                }
+            }
+            if replacements[index] == nil { replacements[index] = NoteBlock(content: content) }
+        }
+        blocks = replacements.compactMap { $0 }
     }
 
     static func parse(_ source: String) -> [NoteContent] {

@@ -5,7 +5,7 @@ import UIKit
 struct Notebook: View {
     private enum Drawer { case left, right }
     private enum Panel: String, Identifiable {
-        case format, info, move, code, source, find, settings
+        case code, source, find, settings
         var id: Self { self }
     }
     private enum Naming: Identifiable {
@@ -27,7 +27,9 @@ struct Notebook: View {
     @StateObject private var store = NotebookStore()
     @StateObject private var editor = EditorLink()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .subheadline) private var preferredDrawerWidth: CGFloat = 264
     @State private var drawer: Drawer?
+    @State private var noteInfoPresented = false
     @State private var filter: NoteFilter?
     @State private var search = ""
     @State private var panel: Panel?
@@ -49,7 +51,8 @@ struct Notebook: View {
 
     var body: some View {
         GeometryReader { geometry in
-            ZStack(alignment: drawer == .right ? .trailing : .leading) {
+            let drawerWidth = min(preferredDrawerWidth, max(1, geometry.size.width - 48))
+            ZStack(alignment: drawer == .right ? .topTrailing : .topLeading) {
                 editorPage
                     .accessibilityHidden(drawer != nil)
                     .allowsHitTesting(drawer == nil)
@@ -71,10 +74,10 @@ struct Notebook: View {
                     .padding(.horizontal, 8)
                     .frame(maxHeight: .infinity, alignment: .top)
                     if drawer == .left {
-                        notebookDrawer.frame(width: geometry.size.width * 0.80)
+                        notebookDrawer.frame(width: drawerWidth)
                             .transition(.move(edge: .leading))
                     } else {
-                        actionsDrawer.frame(width: geometry.size.width * 0.80)
+                        actionsDrawer.frame(width: drawerWidth)
                             .transition(.move(edge: .trailing))
                     }
                 }
@@ -126,7 +129,6 @@ struct Notebook: View {
                                     dismissUndoNotice()
                                     store.edit(note.id) { $0.document = document }
                                 },
-                                onFormatting: { present(.format) },
                                 onDeletion: { action in showUndoNotice(action) })
                     .id(note.id)
             } else {
@@ -195,7 +197,7 @@ struct Notebook: View {
         HStack(spacing: 0) {
             if let back { iconButton("Back", icon: "chevron.left", id: "notebookBack", perform: back) }
             Text(title).font(.headline).lineLimit(1)
-                .padding(.leading, back == nil ? 16 : 0)
+                .padding(.leading, back == nil ? 12 : 0)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
             iconButton("Close drawer", icon: "xmark", id: "closeDrawer") { closeDrawer() }
@@ -219,49 +221,54 @@ struct Notebook: View {
                 .padding(12)
                 Rule()
             }
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    if let filter {
-                        if case .folder(let id) = filter, let folder = store.data.folders.first(where: { $0.id == id }) {
-                            ActionRow("New note", "square.and.pencil") { newNote(in: id) }
-                            ActionRow("Rename folder", "pencil") { editName(.folder(id), initial: folder.name) }
-                            GroupLabel("Notes")
-                        }
-                        let notes = store.data.matching(filter, query: search)
-                        if notes.isEmpty {
-                            Text(filter == .search && !search.isEmpty ? "No matching notes" : "No notes")
-                                .font(.subheadline).foregroundStyle(Color(uiColor: Ink.markup))
-                                .frame(maxWidth: .infinity, alignment: .leading).padding(16)
-                        }
-                        ForEach(notes) { item in
-                            if filter == .trash { trashRow(item) }
-                            else { noteRow(item) }
-                        }
-                    } else {
-                        ActionRow("New note", "square.and.pencil") { newNote() }
-                        ActionRow("Search", "magnifyingglass") { filter = .search }
-                        ActionRow("All notes", "doc.on.doc") { filter = .all }
-                        ActionRow("Recent notes", "clock") { filter = .recent }
-                        ActionRow("Pinned notes", "pin") { filter = .pinned }
-                        ActionRow("Trash", "trash") { filter = .trash }
-                        GroupLabel("Folders")
-                        ActionRow("New folder", "folder.badge.plus") { editName(.folder(nil), initial: "") }
-                        ForEach(store.data.folders.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) { folder in
-                            ActionRow(folder.name, "folder", trailing: "chevron.right") { filter = .folder(folder.id) }
-                                .contextMenu {
-                                    Button("Rename folder", systemImage: "pencil") {
-                                        editName(.folder(folder.id), initial: folder.name)
-                                    }
-                                }
-                        }
-                    }
-                }
+            ViewThatFits(in: .vertical) {
+                notebookRows.fixedSize(horizontal: false, vertical: true)
+                ScrollView { notebookRows }.scrollDismissesKeyboard(.interactively)
             }
-            .scrollDismissesKeyboard(.interactively)
         }
-        .background(Color(uiColor: Ink.surface).ignoresSafeArea(edges: [.top, .bottom, .leading]))
+        .background(Color(uiColor: Ink.surface).ignoresSafeArea(edges: [.top, .leading]))
         .overlay(alignment: .trailing) { Rule(vertical: true) }
         .accessibilityElement(children: .contain)
+    }
+
+    private var notebookRows: some View {
+        VStack(spacing: 0) {
+            if let filter {
+                if case .folder(let id) = filter, let folder = store.data.folders.first(where: { $0.id == id }) {
+                    ActionRow("New note", "square.and.pencil") { newNote(in: id) }
+                    ActionRow("Rename folder", "pencil") { editName(.folder(id), initial: folder.name) }
+                    GroupLabel("Notes")
+                }
+                let notes = store.data.matching(filter, query: search)
+                if notes.isEmpty {
+                    Text(filter == .search && !search.isEmpty ? "No matching notes" : "No notes")
+                        .font(.subheadline).foregroundStyle(Color(uiColor: Ink.markup))
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+                }
+                ForEach(notes) { item in
+                    if filter == .trash { trashRow(item) }
+                    else { noteRow(item) }
+                }
+            } else {
+                ActionRow("New note", "square.and.pencil") { newNote() }
+                ActionRow("Search", "magnifyingglass") { filter = .search }
+                ActionRow("All notes", "doc.on.doc") { filter = .all }
+                ActionRow("Recent notes", "clock") { filter = .recent }
+                ActionRow("Pinned notes", "pin") { filter = .pinned }
+                ActionRow("Trash", "trash") { filter = .trash }
+                GroupLabel("Folders")
+                ActionRow("New folder", "folder.badge.plus") { editName(.folder(nil), initial: "") }
+                ForEach(store.data.folders.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) { folder in
+                    ActionRow(folder.name, "folder", trailing: "chevron.right") { filter = .folder(folder.id) }
+                        .contextMenu {
+                            Button("Rename folder", systemImage: "pencil") {
+                                editName(.folder(folder.id), initial: folder.name)
+                            }
+                        }
+                }
+            }
+        }
+        .padding(.bottom, 6)
     }
 
     private func noteRow(_ item: SavedNote) -> some View {
@@ -325,125 +332,99 @@ struct Notebook: View {
     private var actionsDrawer: some View {
         VStack(spacing: 0) {
             drawerHeader("Actions")
-            ScrollView {
-                VStack(spacing: 0) {
-                    if let note {
-                        GroupLabel("Note")
-                        ActionRow("Rename note", "pencil") { editName(.note(note.id), initial: note.title) }
-                        ActionRow("Find in note", "magnifyingglass") { present(.find) }
-                        ActionRow(note.pinned ? "Unpin" : "Pin", note.pinned ? "pin.slash" : "pin") {
-                            store.edit(note.id) { $0.pinned.toggle() }
-                        }
-                        ActionRow("Move to folder", "folder") { present(.move) }
-                        ActionRow("Duplicate note", "plus.square.on.square") {
-                            store.change { $0.duplicate(note.id) }
-                            closeDrawer(restore: false)
-                        }
-                        ActionRow("Note information", "info.circle") { present(.info) }
-
-                        GroupLabel("Content")
-                        ActionRow("Code blocks", "chevron.left.forwardslash.chevron.right") { present(.code) }
-                        ActionRow("Markdown source", "doc.plaintext") { present(.source) }
-                        ActionRow("Copy entire note", "doc.on.doc") {
-                            UIPasteboard.general.string = note.document.markdown
-                            UIAccessibility.post(notification: .announcement, argument: "Note copied")
-                            closeDrawer()
-                        }
-
-                        GroupLabel("Export")
-                        ShareLink(item: ExportMarkdown(text: note.document.markdown, name: note.title),
-                                  preview: SharePreview(note.title + ".md")) {
-                            ActionLabel("Export Markdown", icon: "square.and.arrow.up")
-                        }.buttonStyle(.plain).accessibilityIdentifier("exportMarkdown")
-                        ShareLink(item: ExportPlainText(text: note.document.plainText, name: note.title),
-                                  preview: SharePreview(note.title + ".txt")) {
-                            ActionLabel("Export plain text", icon: "text.alignleft")
-                        }.buttonStyle(.plain)
-                        ShareLink(item: note.document.plainText) { ActionLabel("Share", icon: "square.and.arrow.up") }
-                            .buttonStyle(.plain)
-                    }
-
-                    GroupLabel("Application")
-                    ActionRow("Settings", "gearshape") { present(.settings) }
-                    if let note {
-                        Spacer().frame(height: 14)
-                        ActionRow("Move to Trash", "trash", destructive: true) {
-                            store.change { $0.trash(note.id) }
-                            closeDrawer(restore: false)
-                        }
-                    }
-                }
-                .padding(.bottom, 14)
+            ViewThatFits(in: .vertical) {
+                actionsRows.fixedSize(horizontal: false, vertical: true)
+                ScrollView { actionsRows }
             }
         }
-        .background(Color(uiColor: Ink.surface).ignoresSafeArea(edges: [.top, .bottom, .trailing]))
+        .background(Color(uiColor: Ink.surface).ignoresSafeArea(edges: [.top, .trailing]))
         .overlay(alignment: .leading) { Rule(vertical: true) }
         .accessibilityElement(children: .contain)
+    }
+
+    private var actionsRows: some View {
+        VStack(spacing: 0) {
+            if let note {
+                GroupLabel("Note")
+                ActionRow("Rename note", "pencil") { editName(.note(note.id), initial: note.title) }
+                ActionRow("Find in note", "magnifyingglass") { present(.find) }
+                ActionRow(note.pinned ? "Unpin" : "Pin", note.pinned ? "pin.slash" : "pin") {
+                    store.edit(note.id) { $0.pinned.toggle() }
+                }
+                Menu {
+                    Button("No folder", systemImage: note.folderID == nil ? "checkmark" : "doc") { move(to: nil) }
+                    ForEach(store.data.folders) { folder in
+                        Button(folder.name, systemImage: note.folderID == folder.id ? "checkmark" : "folder") {
+                            move(to: folder.id)
+                        }
+                    }
+                } label: {
+                    ActionLabel("Move to folder", icon: "folder", trailing: "chevron.right")
+                }
+                .buttonStyle(.plain)
+                ActionRow("Duplicate note", "plus.square.on.square") {
+                    store.change { $0.duplicate(note.id) }
+                    closeDrawer(restore: false)
+                }
+                ActionRow("Note information", "info.circle", trailing: "chevron.right") { noteInfoPresented = true }
+                    .popover(isPresented: $noteInfoPresented) {
+                        ScrollView {
+                            VStack(spacing: 0) {
+                                InfoRow("Title", note.title)
+                                InfoRow("Created", note.created.formatted(date: .abbreviated, time: .shortened))
+                                InfoRow("Modified", note.modified.formatted(date: .abbreviated, time: .shortened))
+                                InfoRow("Folder", store.data.folders.first { $0.id == note.folderID }?.name ?? "No folder")
+                                InfoRow("Words", String(note.document.plainText.split(whereSeparator: \.isWhitespace).count))
+                            }
+                        }
+                        .frame(idealWidth: 260, idealHeight: 225)
+                        .presentationBackground(Color(uiColor: Ink.surface))
+                        .presentationCompactAdaptation(.popover)
+                    }
+
+                GroupLabel("Content")
+                ActionRow("Code blocks", "chevron.left.forwardslash.chevron.right") { present(.code) }
+                ActionRow("Markdown source", "doc.plaintext") { present(.source) }
+                ActionRow("Copy entire note", "doc.on.doc") {
+                    UIPasteboard.general.string = note.document.markdown
+                    UIAccessibility.post(notification: .announcement, argument: "Note copied")
+                    closeDrawer()
+                }
+
+                GroupLabel("Export")
+                ShareLink(item: ExportMarkdown(text: note.document.markdown, name: note.title),
+                          preview: SharePreview(note.title + ".md")) {
+                    ActionLabel("Export Markdown", icon: "square.and.arrow.up")
+                }.buttonStyle(.plain).accessibilityIdentifier("exportMarkdown")
+                ShareLink(item: ExportPlainText(text: note.document.plainText, name: note.title),
+                          preview: SharePreview(note.title + ".txt")) {
+                    ActionLabel("Export plain text", icon: "text.alignleft")
+                }.buttonStyle(.plain)
+                ShareLink(item: note.document.plainText) { ActionLabel("Share", icon: "square.and.arrow.up") }
+                    .buttonStyle(.plain)
+            }
+
+            GroupLabel("Application")
+            ActionRow("Settings", "gearshape") { present(.settings) }
+            if let note {
+                Spacer().frame(height: 8)
+                ActionRow("Move to Trash", "trash", destructive: true) {
+                    store.change { $0.trash(note.id) }
+                    closeDrawer(restore: false)
+                }
+            }
+        }
+        .padding(.bottom, 6)
     }
 
     @ViewBuilder private func panelContent(_ item: Panel) -> some View {
         switch item {
         case .settings:
             NotebookSettings(store: store) { panel = nil }
-        case .format:
-            PanelFrame(title: "Format text", close: { panel = nil }) {
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), spacing: 8)], spacing: 8) {
-                        ForEach(NoteFormatting.allCases) { format in
-                            Button {
-                                let position = editor.suspended?.position
-                                let controller = editor.controller
-                                onPanelDismiss = { controller?.applyFormatting(format, at: position) }
-                                panel = nil
-                            } label: {
-                                Label(format.label, systemImage: format.symbol)
-                                    .font(.subheadline)
-                                    .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-                                    .padding(.horizontal, 12)
-                                    .background(Color(uiColor: Ink.surface), in: RoundedRectangle(cornerRadius: 5))
-                                    .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(Color(uiColor: Ink.border)) }
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("format-\(format.rawValue)")
-                        }
-                    }.padding(16)
-                }
-            }
-            .presentationDetents([.medium, .large])
-        case .move:
-            PanelFrame(title: "Move to folder", close: { panel = nil }) {
-                ScrollView {
-                    ActionRow("No folder", "doc", trailing: note?.folderID == nil ? "checkmark" : nil) { move(to: nil) }
-                    ForEach(store.data.folders) { folder in
-                        ActionRow(folder.name, "folder", trailing: note?.folderID == folder.id ? "checkmark" : nil) {
-                            move(to: folder.id)
-                        }
-                    }
-                }
-            }
-            .presentationDetents([.medium, .large])
-        case .info:
-            PanelFrame(title: "Note information", close: { panel = nil }) {
-                if let note {
-                    ScrollView {
-                        VStack(spacing: 0) {
-                            InfoRow("Title", note.title)
-                            InfoRow("Created", note.created.formatted(date: .abbreviated, time: .shortened))
-                            InfoRow("Modified", note.modified.formatted(date: .abbreviated, time: .shortened))
-                            InfoRow("Folder", store.data.folders.first { $0.id == note.folderID }?.name ?? "No folder")
-                            InfoRow("Words", String(note.document.plainText.split(whereSeparator: \.isWhitespace).count))
-                        }
-                    }
-                }
-            }
-            .presentationDetents([.medium, .large])
         case .source:
-            PanelFrame(title: "Markdown source", close: { panel = nil }) {
-                ScrollView([.vertical, .horizontal]) {
-                    Text(verbatim: note?.document.markdown ?? "").font(.system(.body, design: .monospaced))
-                        .textSelection(.enabled).padding(16)
-                }
-                .accessibilityIdentifier("markdownSource")
+            MarkdownSourcePanel(source: note?.document.markdown ?? "") { draft in
+                if let draft { editor.controller?.replaceSource(draft) }
+                panel = nil
             }
         case .code:
             PanelFrame(title: "Code blocks", close: { panel = nil }) {
@@ -522,7 +503,6 @@ struct Notebook: View {
 
     private func move(to folder: UUID?) {
         if let id = note?.id { store.edit(id) { $0.folderID = folder } }
-        panel = nil
     }
 
     private func editName(_ target: Naming, initial: String) {
@@ -560,6 +540,78 @@ struct Notebook: View {
     }
 }
 
+private struct MarkdownSourcePanel: View {
+    @State private var draft: String
+    let finish: (String?) -> Void
+
+    init(source: String, finish: @escaping (String?) -> Void) {
+        _draft = State(initialValue: source)
+        self.finish = finish
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button("Cancel") { finish(nil) }.frame(minHeight: 44)
+                Spacer()
+                Text("Markdown source").font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button("Save") { finish(draft) }.frame(minHeight: 44)
+                    .accessibilityIdentifier("saveMarkdownSource")
+            }
+            .padding(.horizontal, 12)
+            Rule()
+            SourceTextView(text: $draft)
+                .padding(10)
+        }
+        .interactiveDismissDisabled()
+    }
+}
+
+private struct SourceTextView: UIViewRepresentable {
+    @Binding var text: String
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.delegate = context.coordinator
+        view.backgroundColor = .clear
+        view.textColor = Ink.text
+        view.tintColor = Ink.accent
+        view.font = UIFontMetrics(forTextStyle: .body)
+            .scaledFont(for: .monospacedSystemFont(ofSize: 16, weight: .regular))
+        view.adjustsFontForContentSizeCategory = true
+        view.autocorrectionType = .no
+        view.spellCheckingType = .no
+        view.autocapitalizationType = .none
+        view.smartQuotesType = .no
+        view.smartDashesType = .no
+        view.smartInsertDeleteType = .no
+        view.keyboardDismissMode = .interactive
+        view.accessibilityIdentifier = "markdownSource"
+        view.accessibilityLabel = "Markdown source"
+        view.text = text
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {
+        context.coordinator.parent = self
+        if view.markedTextRange == nil, !(view.text ?? "").utf16.elementsEqual(text.utf16) {
+            view.text = text
+        }
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: SourceTextView
+        init(_ parent: SourceTextView) { self.parent = parent }
+
+        func textViewDidChange(_ textView: UITextView) {
+            parent.text = textView.text
+        }
+    }
+}
+
 struct Rule: View {
     var vertical = false
     var body: some View {
@@ -576,7 +628,7 @@ struct GroupLabel: View {
         Text(title.uppercased()).font(.caption2.weight(.semibold)).tracking(0.9)
             .foregroundStyle(Color(uiColor: Ink.markup))
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, 16).padding(.top, 14).padding(.bottom, 5)
+            .padding(.leading, 12).padding(.top, 9).padding(.bottom, 3)
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -595,8 +647,8 @@ struct ActionLabel: View {
     }
 
     var body: some View {
-        HStack(spacing: 11) {
-            Image(systemName: icon).font(.system(size: 15)).frame(width: 22)
+        HStack(spacing: 8) {
+            Image(systemName: icon).font(.system(size: 15)).frame(width: 20)
                 .foregroundStyle(Color(uiColor: destructive ? .systemRed : Ink.accent))
                 .accessibilityHidden(true)
             Text(title).font(.subheadline)
@@ -608,10 +660,10 @@ struct ActionLabel: View {
             }
         }
         .foregroundStyle(Color(uiColor: destructive ? .systemRed : Ink.text))
-        .frame(minHeight: 44)
-        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .padding(.horizontal, 12)
         .contentShape(Rectangle())
-        .overlay(alignment: .bottom) { Rule().padding(.leading, 49) }
+        .overlay(alignment: .bottom) { Rule().padding(.leading, 40) }
     }
 }
 

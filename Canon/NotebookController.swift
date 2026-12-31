@@ -1,9 +1,13 @@
 import UIKit
+import UniformTypeIdentifiers
 
 private final class WritingView: UITextView {
     let blockID: UUID
     let isCode: Bool
-    var projection: ProseInk?
+    var projection: ProseMarkup?
+    var pendingStyles: Set<NoteFormatting>?
+    var pendingCaret: Int?
+    var committedDisplay: String?
     var removeWhenEmpty: (() -> Bool)?
     var settings: EditorSettings
     var widthChanged: (() -> Void)?
@@ -48,6 +52,27 @@ private final class WritingView: UITextView {
             spellCheckingType = settings.spelling ? .yes : .no
             autocapitalizationType = settings.capitalization ? .sentences : .none
         }
+    }
+
+    override func paste(_ sender: Any?) {
+        guard !isCode, let rich = UIPasteboard.general.data(forPasteboardType: UTType.rtf.identifier),
+              let attributed = try? NSAttributedString(data: rich, options: [.documentType: NSAttributedString.DocumentType.rtf],
+                                                       documentAttributes: nil),
+              !attributed.string.contains("\u{FFFC}") else { super.paste(sender); return }
+        var runs: [(String, Set<NoteFormatting>)] = []
+        attributed.enumerateAttributes(in: NSRange(location: 0, length: attributed.length)) { attributes, range, _ in
+            let font = attributes[.font] as? UIFont
+            let traits = font?.fontDescriptor.symbolicTraits ?? []
+            var styles: Set<NoteFormatting> = []
+            if traits.contains(.traitBold) { styles.insert(.bold) }
+            if traits.contains(.traitItalic) { styles.insert(.italic) }
+            if ((attributes[.underlineStyle] as? NSNumber)?.intValue ?? 0) != 0 { styles.insert(.underline) }
+            if ((attributes[.strikethroughStyle] as? NSNumber)?.intValue ?? 0) != 0 { styles.insert(.strikethrough) }
+            if traits.contains(.traitMonoSpace) { styles.insert(.inlineCode) }
+            runs.append(((attributed.string as NSString).substring(with: range), styles))
+        }
+        guard runs.contains(where: { !$0.1.isEmpty }) else { super.paste(sender); return }
+        insertText(ProseMarkup.markdownForPaste(runs))
     }
 
     override func deleteBackward() {
@@ -115,6 +140,7 @@ private final class BlockRow {
     var copyButton: UIButton?
     var codeScroll: UIScrollView?
     var minimumCodeWidth: NSLayoutConstraint?
+    weak var menuAnchor: UIButton?
 
     init(container: UIView, editor: WritingView) {
         self.container = container
@@ -128,13 +154,15 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
     private var note: MarkdownNote
     private let onChange: (MarkdownNote) -> Void
     private var settings: EditorSettings
-    var requestFormatting: (() -> Void)?
     var blockWasDeleted: ((@escaping () -> Void) -> Void)?
     private var lastSaved: MarkdownNote
     private var undoHistory: [Snapshot] = []
     private var redoHistory: [Snapshot] = []
     private var lastTyping: (id: UUID, time: TimeInterval)?
     private var editBookmark: EditorBookmark?
+    private var paperMenu: PaperMenu?
+    private weak var menuAnchor: UIView?
+    private var inputChange: (block: UUID, range: NSRange, text: String)?
 
     struct EditorBookmark {
         let block: UUID
@@ -228,6 +256,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        positionPaperMenu()
         if scroll.bounds.height > 0, scroll.bounds.height != lastViewportHeight {
             lastViewportHeight = scroll.bounds.height
             scheduleCaretUpdate()
@@ -291,7 +320,6 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         card.layer.borderColor = Ink.border.resolvedColor(with: traitCollection).cgColor
         card.layer.borderWidth = 1 / UIScreen.main.scale
         card.clipsToBounds = true
-        card.addInteraction(UIContextMenuInteraction(delegate: self))
 
         let header = UIStackView()
         header.alignment = .center
@@ -346,8 +374,11 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         options.setImage(UIImage(systemName: "ellipsis"), for: .normal)
         options.accessibilityLabel = "Code block actions"
         options.accessibilityIdentifier = "codeBlockActions"
-        options.menu = codeMenu(block.id)
-        options.showsMenuAsPrimaryAction = true
+        options.addAction(UIAction { [weak self, weak options] _ in
+            guard let options else { return }
+            self?.showCodeMenu(block.id, from: options)
+        }, for: .touchUpInside)
+        header.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(codeHeaderPressed)))
         options.widthAnchor.constraint(equalToConstant: 44).isActive = true
         options.heightAnchor.constraint(equalToConstant: 44).isActive = true
 
@@ -383,6 +414,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         row.copyButton = copy
         row.codeScroll = codeScroll
         row.minimumCodeWidth = minimumCodeWidth
+        row.menuAnchor = options
         return row
     }
 
@@ -390,18 +422,18 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         let editor = row.editor
         switch block.content {
         case .prose(let source):
+            guard editor.markedTextRange == nil else { return }
             let editing = proseEditing ?? editor.isFirstResponder
             let followedByCode = blockIndex(block.id).map { index in
                 guard index + 1 < note.blocks.count else { return false }
                 if case .code = note.blocks[index + 1].content { return true }
                 return false
             } ?? false
-            let projection = ProseInk.render(source, editing: editing, settings: settings,
-                                             hideTrailingBreak: followedByCode)
-            if !editing || !replacing || editor.text != source {
-                setText(projection.attributed, in: editor)
-            }
-            editor.projection = editing ? nil : projection
+            let projection = ProseMarkup(source)
+            let styled = ProseInk.render(projection, settings: settings, hideTrailingBreak: followedByCode && !editing)
+            editor.projection = projection
+            editor.committedDisplay = styled.string
+            setText(styled, in: editor)
         case .code(let fence):
             let tag = fence.language
             let name = Ink.languageNames[tag.lowercased()] ?? (tag.isEmpty ? "Plain text" : tag)
@@ -439,11 +471,28 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
             let clamped = NSRange(location: location, length: min(selection.length, attributed.length - location))
             if editor.selectedRange != clamped { editor.selectedRange = clamped }
         }
-        editor.typingAttributes = [
-            .font: editor.isCode ? Ink.code(settings) : Ink.body(settings),
-            .foregroundColor: Ink.text
-        ]
+        updateTypingAttributes(editor)
         adjustingText = wasAdjusting
+    }
+
+    private func updateTypingAttributes(_ editor: WritingView) {
+        if editor.isCode {
+            editor.typingAttributes = [.font: Ink.code(settings), .foregroundColor: Ink.text]
+        } else {
+            let caret = editor.selectedRange.location
+            let styles = editor.pendingStyles ?? editor.projection?.styles(at: caret) ?? []
+            editor.typingAttributes = ProseInk.inline(styles, settings: settings)
+        }
+    }
+
+    private func select(_ range: NSRange, in editor: WritingView) {
+        let prior = adjustingText
+        adjustingText = true
+        let length = (editor.text ?? "").utf16.count
+        let start = min(range.location, length)
+        editor.selectedRange = NSRange(location: start, length: min(range.length, length - start))
+        updateTypingAttributes(editor)
+        adjustingText = prior
     }
 
     private func updateHeight(_ editor: WritingView) {
@@ -471,11 +520,13 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
             return EditorBookmark(block: pendingLanguageID, range: NSRange(location: 0, length: 0), language: true)
         }
         guard let editor = activeEditor, editor.isFirstResponder else { return nil }
-        return EditorBookmark(block: editor.blockID, range: editor.selectedRange)
+        let range = editor.projection?.sourceRange(editor.selectedRange) ?? editor.selectedRange
+        return EditorBookmark(block: editor.blockID, range: range)
     }
 
     func suspendEditing() -> EditorBookmark? {
         let position = bookmark()
+        dismissPaperMenu()
         view.endEditing(true)
         return position
     }
@@ -487,9 +538,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
             return
         }
         focus(position.block, at: position.range.location)
-        let length = (row.editor.text ?? "").utf16.count
-        let location = min(position.range.location, length)
-        row.editor.selectedRange = NSRange(location: location, length: min(position.range.length, length - location))
+        select(row.editor.projection?.displayRange(position.range) ?? position.range, in: row.editor)
     }
 
     func reveal(_ blockID: UUID, selection: NSRange? = nil) {
@@ -504,15 +553,36 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         }
     }
 
-    func applyFormatting(_ format: NoteFormatting, at position: EditorBookmark?) {
-        guard let position, let index = blockIndex(position.block),
-              case .prose(let source) = note.blocks[index].content else { return }
-        let change = format.apply(to: source, selection: position.range)
-        editBookmark = position
+    private func applyFormatting(_ format: NoteFormatting) {
+        guard let editor = activeEditor, !editor.isCode, editor.markedTextRange == nil,
+              let projection = editor.projection, let index = blockIndex(editor.blockID),
+              let row = rows[editor.blockID] else { return }
+        let selection = editor.selectedRange
+        if format.isInline && selection.length == 0 {
+            var styles = editor.pendingStyles ?? projection.styles(at: selection.location)
+            if styles.contains(format) { styles.remove(format) } else { styles.insert(format) }
+            editor.pendingStyles = styles
+            editor.pendingCaret = selection.location
+            updateTypingAttributes(editor)
+            UIAccessibility.post(notification: .announcement, argument: format.label + (styles.contains(format) ? " on" : " off"))
+            return
+        }
+        editBookmark = bookmark()
+        let change = projection.formatted(format, range: selection)
+        editor.pendingStyles = nil
+        editor.pendingCaret = nil
         note.blocks[index].content = .prose(change.text)
-        if let row = rows[position.block] { render(note.blocks[index], in: row, replacing: true) }
+        render(note.blocks[index], in: row, replacing: true)
+        select(change.selection, in: editor)
         save()
-        restoreEditing(EditorBookmark(block: position.block, range: change.selection))
+    }
+
+    func replaceSource(_ source: String) {
+        guard !source.utf16.elementsEqual(note.markdown.utf16) else { return }
+        note.replaceMarkdown(source)
+        pendingLanguageID = initialFocusID
+        reconcile()
+        save()
     }
 
     private func save(typing id: UUID? = nil) {
@@ -564,31 +634,17 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
                 for item in bar.items ?? [] {
                     if item.action == #selector(undoEdit) { item.isEnabled = !undoHistory.isEmpty }
                     if item.action == #selector(redoEdit) { item.isEnabled = !redoHistory.isEmpty }
-                    if item.action == #selector(formatText) && !row.editor.isCode { item.isEnabled = true }
                 }
             }
         }
-    }
-
-    private func showRawProse(in editor: WritingView) {
-        guard let projection = editor.projection, let index = blockIndex(editor.blockID),
-              case .prose(let source) = note.blocks[index].content else { return }
-        let selection = editor.selectedRange
-        let location = projection.sourceOffset(forDisplayOffset: selection.location)
-        let end = projection.sourceOffset(forDisplayOffset: NSMaxRange(selection))
-        editor.projection = nil
-        setText(ProseInk.render(source, editing: true, settings: settings).attributed, in: editor)
-        editor.selectedRange = NSRange(location: location, length: end - location)
-        updateHeight(editor)
     }
 
     private func focus(_ id: UUID, at offset: Int = 0) {
         guard let row = rows[id] else { return }
         view.layoutIfNeeded()
         row.editor.becomeFirstResponder()
-        showRawProse(in: row.editor)
-        let length = (row.editor.text ?? "").utf16.count
-        row.editor.selectedRange = NSRange(location: min(offset, length), length: 0)
+        let display = row.editor.projection?.displayOffset(offset) ?? offset
+        select(NSRange(location: display, length: 0), in: row.editor)
         scheduleCaretUpdate()
     }
 
@@ -602,71 +658,91 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         if editor.isCode && pendingLanguageID == editor.blockID {
             beginCode(editor.blockID, focusEditor: false)
         }
-        DispatchQueue.main.async { [weak self, weak editor] in
-            guard let self, let editor, editor.isFirstResponder else { return }
-            self.showRawProse(in: editor)
-            self.scheduleCaretUpdate()
+        if !editor.isCode, let index = blockIndex(editor.blockID), let row = rows[editor.blockID] {
+            render(note.blocks[index], in: row, replacing: false, proseEditing: true)
         }
+        scheduleCaretUpdate()
     }
 
     func textViewDidEndEditing(_ textView: UITextView) {
         guard let editor = textView as? WritingView else { return }
         if activeEditor === editor { activeEditor = nil }
+        editor.pendingStyles = nil
+        editor.pendingCaret = nil
         if !editor.isCode, let index = blockIndex(editor.blockID), let row = rows[editor.blockID] {
             render(note.blocks[index], in: row, replacing: true, proseEditing: false)
         }
     }
 
     func textViewDidChange(_ textView: UITextView) {
-        guard !adjustingText, let editor = textView as? WritingView,
+        guard !adjustingText, let editor = textView as? WritingView, editor.markedTextRange == nil,
               let index = blockIndex(editor.blockID) else { return }
+        dismissPaperMenu()
         switch note.blocks[index].content {
         case .prose:
-            note.blocks[index].content = .prose(editor.text)
+            guard let projection = editor.projection,
+                  let prior = editor.committedDisplay else { return }
+            defer { inputChange = nil }
+            let current = editor.text ?? ""
+            let requested = inputChange.flatMap { input -> (range: NSRange, text: String)? in
+                guard input.block == editor.blockID, NSMaxRange(input.range) <= prior.utf16.count,
+                      ((prior as NSString).replacingCharacters(in: input.range, with: input.text))
+                          .utf16.elementsEqual(current.utf16) else { return nil }
+                return (input.range, input.text)
+            }
+            guard let edit = requested ?? ProseMarkup.difference(from: prior, to: current) else { return }
+            let styles = edit.range.length == 0 && editor.pendingCaret == edit.range.location ? editor.pendingStyles : nil
+            let change = projection.replacing(edit.range, with: edit.text, typingStyles: styles)
+            let newProjection = ProseMarkup(change.text)
+            let caret = newProjection.sourceOffset(change.selection.location)
+            if styles?.isEmpty != false,
+               recognizeFence(in: change.text, at: caret, typed: edit.text, index: index) { return }
+            note.blocks[index].content = .prose(change.text)
+            editor.pendingStyles = styles
+            editor.pendingCaret = styles == nil ? nil : change.selection.location
+            if let row = rows[editor.blockID] { render(note.blocks[index], in: row, replacing: false) }
+            select(change.selection, in: editor)
         case .code(var fence):
             fence.replaceText(editor.text)
             note.blocks[index].content = .code(fence)
+            if let row = rows[editor.blockID] { render(note.blocks[index], in: row, replacing: false) }
         }
         save(typing: editor.blockID)
-        if let row = rows[editor.blockID] { render(note.blocks[index], in: row, replacing: false) }
-        updateHeight(editor)
         scheduleCaretUpdate()
     }
 
     func textViewDidChangeSelection(_ textView: UITextView) {
-        if !adjustingText { scheduleCaretUpdate() }
+        guard !adjustingText, let editor = textView as? WritingView, editor.markedTextRange == nil else { return }
+        if !editor.isCode, editor.text == editor.committedDisplay {
+            if editor.pendingCaret != editor.selectedRange.location || editor.selectedRange.length != 0 {
+                editor.pendingCaret = nil
+                editor.pendingStyles = nil
+            }
+            updateTypingAttributes(editor)
+        }
+        scheduleCaretUpdate()
     }
 
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
         guard let editor = textView as? WritingView, editor.markedTextRange == nil,
               let index = blockIndex(editor.blockID) else { return true }
-        if let projection = editor.projection {
-            let start = projection.sourceOffset(forDisplayOffset: range.location)
-            let end = projection.sourceOffset(forDisplayOffset: NSMaxRange(range))
-            showRawProse(in: editor)
-            editor.selectedRange = NSRange(location: start, length: end - start)
-            // This only occurs if input arrives before the post-tap caret is projected.
-            DispatchQueue.main.async { [weak editor] in
-                if text.isEmpty { editor?.deleteBackward() } else { editor?.insertText(text) }
-            }
-            return false
-        }
-
         editBookmark = bookmark()
-        let source = (editor.text ?? "") as NSString
-        let candidate = source.replacingCharacters(in: range, with: text)
-        let caret = range.location + text.utf16.count
-        let inserted = NSRange(location: range.location, length: text.utf16.count)
-
-        if editor.isCode {
-            guard text == "`" || text == "```" else { return true }
-            let parts = MarkdownNote.lines(around: inserted, in: candidate)
-            guard MarkdownNote.isClosing(parts.line) else { return true }
-            exitCode(index, before: parts.before, closingLine: parts.line, after: parts.after)
-            return false
+        if !editor.isCode {
+            inputChange = (editor.blockID, range, text)
+            return true
         }
+        guard text == "`" || text == "```" else { return true }
+        let candidate = ((editor.text ?? "") as NSString).replacingCharacters(in: range, with: text)
+        let inserted = NSRange(location: range.location, length: text.utf16.count)
+        let parts = MarkdownNote.lines(around: inserted, in: candidate)
+        guard MarkdownNote.isClosing(parts.line) else { return true }
+        exitCode(index, before: parts.before, closingLine: parts.line, after: parts.after)
+        return false
+    }
 
-        if text == "`" || text == "```" {
+    private func recognizeFence(in candidate: String, at caret: Int, typed text: String, index: Int) -> Bool {
+        if (text == "`" || text == "```"), caret >= text.utf16.count {
+            let inserted = NSRange(location: caret - text.utf16.count, length: text.utf16.count)
             let parts = MarkdownNote.lines(around: inserted, in: candidate)
             if parts.line.hasPrefix("```"), caret == parts.before.utf16.count + 3 {
                 let remainder = String(parts.line.dropFirst(3))
@@ -683,18 +759,17 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
                     self.rows[code.id]?.languageField?.becomeFirstResponder()
                     self.scheduleCaretUpdate()
                 }
-                return false
+                return true
             }
         }
-
         if text.contains("`") || text.contains(where: \.isNewline) {
             let parsed = MarkdownNote.parse(candidate)
             if parsed.contains(where: { if case .code = $0 { return true }; return false }) {
                 replaceWithPastedBlocks(index, content: parsed, caret: caret)
-                return false
+                return true
             }
         }
-        return true
+        return false
     }
 
     private func splitProse(_ index: Int, before: String, code: NoteBlock, after: String) {
@@ -816,10 +891,19 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
             fence.accessibilityLabel = forCode ? "Exit code block" : "Insert code block"
             fence.accessibilityIdentifier = forCode ? "exitCodeBlock" : "insertCodeBlock"
         }
-        let format = UIBarButtonItem(title: "Aa", style: .plain, target: self, action: #selector(formatText))
-        format.accessibilityLabel = "Format text"
-        format.accessibilityIdentifier = "formatText"
-        format.isEnabled = !forCode
+        let aa = UIButton(type: .system)
+        aa.setTitle("Aa", for: .normal)
+        aa.tintColor = Ink.accent
+        aa.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        aa.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        aa.accessibilityLabel = "Format text"
+        aa.accessibilityIdentifier = "formatText"
+        aa.isEnabled = !forCode
+        aa.addAction(UIAction { [weak self, weak aa] _ in
+            guard let aa else { return }
+            self?.showFormattingMenu(from: aa)
+        }, for: .touchUpInside)
+        let format = UIBarButtonItem(customView: aa)
         let undo = UIBarButtonItem(image: UIImage(systemName: "arrow.uturn.backward"), style: .plain,
                                    target: self, action: #selector(undoEdit))
         undo.accessibilityLabel = "Undo"
@@ -847,10 +931,10 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         guard let editor = activeEditor, let index = blockIndex(editor.blockID) else { return }
         if editor.isCode { editBookmark = bookmark(); exitCode(index); return }
 
-        showRawProse(in: editor)
         editBookmark = bookmark()
-        let source = (editor.text ?? "") as NSString
-        let range = editor.selectedRange
+        guard let projection = editor.projection else { return }
+        let source = projection.source as NSString
+        let range = projection.sourceRange(editor.selectedRange)
         var before = source.substring(to: range.location)
         let selection = source.substring(with: range)
         let after = source.substring(from: NSMaxRange(range))
@@ -863,9 +947,88 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         focusSoon(code.id, at: selection.utf16.count)
     }
 
-    @objc private func formatText() { requestFormatting?() }
+    private func showFormattingMenu(from anchor: UIView) {
+        if paperMenu != nil { dismissPaperMenu(); return }
+        func group(_ title: String, _ icon: String, _ formats: [NoteFormatting]) -> PaperMenu.Item {
+            PaperMenu.Item(title: title, symbol: icon, accessory: "chevron.right") { [weak self, weak anchor] in
+                guard let self, let anchor else { return }
+                let back = PaperMenu.Item(title: "Back", symbol: "chevron.left") { [weak self, weak anchor] in
+                    self?.dismissPaperMenu()
+                    if let anchor { self?.showFormattingMenu(from: anchor) }
+                }
+                self.paperMenu?.replaceItems([back] + formats.map { format in
+                    PaperMenu.Item(title: format.label, symbol: format.symbol) { [weak self] in
+                        self?.dismissPaperMenu()
+                        self?.applyFormatting(format)
+                    }
+                })
+                self.positionPaperMenu()
+                UIAccessibility.post(notification: .layoutChanged, argument: self.paperMenu)
+            }
+        }
+        showPaperMenu([
+            group("Inline", "textformat", [.bold, .italic, .underline, .strikethrough, .inlineCode]),
+            group("Paragraph", "paragraph", [.title, .heading, .subheading, .blockquote, .divider]),
+            group("Lists", "list.bullet", [.bulletedList, .numberedList, .checklist])
+        ], from: anchor)
+    }
 
-    @objc private func dismissKeyboard() { view.endEditing(true) }
+    private func showPaperMenu(_ items: [PaperMenu.Item], from anchor: UIView) {
+        dismissPaperMenu()
+        let menu = PaperMenu(items: items)
+        menu.frame = view.bounds
+        menu.dismiss = { [weak self] in self?.dismissPaperMenu() }
+        paperMenu = menu
+        menuAnchor = anchor
+        view.addSubview(menu)
+        positionPaperMenu()
+        UIAccessibility.post(notification: .layoutChanged, argument: menu)
+    }
+
+    private func positionPaperMenu() {
+        guard let paperMenu, let anchor = menuAnchor, let anchorWindow = anchor.window,
+              let targetWindow = view.window else { return }
+        let reference = anchor.convert(anchor.bounds, to: anchorWindow)
+        let windowRect = targetWindow.convert(reference, from: anchorWindow)
+        let rect = view.convert(windowRect, from: targetWindow)
+        var visible = view.bounds.insetBy(dx: 8, dy: 6)
+        let keyboardTop = view.keyboardLayoutGuide.layoutFrame.minY
+        if keyboardTop > 0 { visible.size.height = min(visible.height, keyboardTop - visible.minY - 6) }
+        paperMenu.position(near: rect, in: visible)
+    }
+
+    private func dismissPaperMenu() {
+        guard let menu = paperMenu else { return }
+        paperMenu = nil
+        menuAnchor = nil
+        menu.removeFromSuperview()
+    }
+
+    @objc private func codeHeaderPressed(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began,
+              let (id, row) = rows.first(where: { $0.value.menuAnchor?.superview === gesture.view }),
+              let anchor = row.menuAnchor else { return }
+        showCodeMenu(id, from: anchor)
+    }
+
+    private func showCodeMenu(_ id: UUID, from anchor: UIView) {
+        func item(_ title: String, _ symbol: String, destructive: Bool = false,
+                  _ action: @escaping (NotebookController) -> Void) -> PaperMenu.Item {
+            PaperMenu.Item(title: title, symbol: symbol, destructive: destructive) { [weak self] in
+                guard let self else { return }
+                self.dismissPaperMenu()
+                action(self)
+            }
+        }
+        showPaperMenu([
+            item("Copy", "doc.on.doc") { $0.copyCode(id) },
+            item("Change language", "textformat") { $0.editLanguage(id) },
+            item("Duplicate block", "plus.square.on.square") { $0.duplicateCode(id) },
+            item("Delete block", "trash", destructive: true) { $0.removeCode(id) }
+        ], from: anchor)
+    }
+
+    @objc private func dismissKeyboard() { dismissPaperMenu(); view.endEditing(true) }
 
     @objc private func tapPaper(_ gesture: UITapGestureRecognizer) {
         guard let last = note.blocks.last, let row = rows[last.id] else { return }
@@ -990,23 +1153,5 @@ extension NotebookController: UIGestureRecognizerDelegate {
             candidate = view.superview
         }
         return true
-    }
-}
-
-
-extension NotebookController: UIContextMenuInteractionDelegate {
-    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
-                                configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
-        guard let id = rows.first(where: { $0.value.container === interaction.view })?.key else { return nil }
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in self?.codeMenu(id) }
-    }
-
-    private func codeMenu(_ id: UUID) -> UIMenu {
-        UIMenu(children: [
-            UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in self?.copyCode(id) },
-            UIAction(title: "Change language", image: UIImage(systemName: "textformat")) { [weak self] _ in self?.editLanguage(id) },
-            UIAction(title: "Duplicate block", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in self?.duplicateCode(id) },
-            UIAction(title: "Delete block", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in self?.removeCode(id) }
-        ])
     }
 }
