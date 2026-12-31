@@ -1,0 +1,71 @@
+name: Canon iOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unsigned-ipa:
+    name: Build unsigned iPhone IPA
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: xcodebuild -version
+      - run: bash scripts/build-unsigned-ipa.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Canon-0.1.0-unsigned
+          path: build/Canon-0.1.0-unsigned.ipa
+          if-no-files-found: error
+          compression-level: 0
+
+  tests:
+    name: Markdown and iPhone Simulator tests
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Markdown unit tests
+        run: swift test
+      - name: Select iPhone simulator
+        id: simulator
+        shell: bash
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          import os
+          import subprocess
+
+          listing = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"])
+          runtimes = json.loads(listing)["devices"]
+          candidates = [
+              (tuple(map(int, runtime.split(".iOS-")[-1].split("-"))),
+               device["name"] == "iPhone 17 Pro Max", device["udid"])
+              for runtime, devices in runtimes.items() if ".iOS-" in runtime
+              for device in devices if device["name"].startswith("iPhone")
+          ]
+          if not candidates:
+              raise SystemExit("No available iPhone simulators")
+          print("udid=" + max(candidates)[2])
+          PY
+      - name: Test in iPhone Simulator
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          xcodebuild -project Canon.xcodeproj -scheme Canon \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+            -parallel-testing-enabled NO \
+            -resultBundlePath "$RUNNER_TEMP/Canon.xcresult" \
+            CODE_SIGNING_ALLOWED=NO test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Canon-simulator-results
+          path: ${{ runner.temp }}/Canon.xcresult
+          if-no-files-found: ignore
