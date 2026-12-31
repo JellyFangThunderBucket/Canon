@@ -10,12 +10,14 @@ permissions:
   contents: read
 
 jobs:
-  unsigned-ipa:
-    name: Build unsigned iPhone IPA
-    runs-on: macos-15
-    timeout-minutes: 20
+  ios:
+    name: Build unsigned IPA and test on iPhone Simulator
+    runs-on: macos-26
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - name: Run notebook and Markdown unit tests
+        run: swift test
       - run: xcodebuild -version
       - run: bash scripts/build-unsigned-ipa.sh
       - uses: actions/upload-artifact@v4
@@ -24,15 +26,6 @@ jobs:
           path: build/Kanon-0.1.1-unsigned.ipa
           if-no-files-found: error
           compression-level: 0
-
-  tests:
-    name: Markdown and iPhone Simulator tests
-    runs-on: macos-26
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v4
-      - name: Run notebook and Markdown unit tests
-        run: swift test
       - name: Select iPhone simulator
         id: simulator
         shell: bash

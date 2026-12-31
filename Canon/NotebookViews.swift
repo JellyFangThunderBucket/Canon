@@ -343,7 +343,7 @@ struct Notebook: View {
                         GroupLabel("Content")
                         ActionRow("Code blocks", "chevron.left.forwardslash.chevron.right") { present(.code) }
                         ActionRow("Markdown source", "doc.plaintext") { present(.source) }
-                        ActionRow("Copy entire note", "document.on.document") {
+                        ActionRow("Copy entire note", "doc.on.doc") {
                             UIPasteboard.general.string = note.document.markdown
                             UIAccessibility.post(notification: .announcement, argument: "Note copied")
                             closeDrawer()
@@ -715,7 +715,7 @@ private struct CodeIndex: View {
                                 UIPasteboard.general.string = fence.text
                                 UIAccessibility.post(notification: .announcement, argument: "Code copied")
                             } label: {
-                                Image(systemName: "document.on.document").frame(width: 44, height: 44)
+                                Image(systemName: "doc.on.doc").frame(width: 44, height: 44)
                             }
                             .buttonStyle(.plain)
                             .foregroundStyle(Color(uiColor: Ink.accent))

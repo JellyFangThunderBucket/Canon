@@ -48,7 +48,7 @@ struct NotebookSettings: View {
                         ActionLabel("Export all notes", icon: "square.and.arrow.up")
                     }
                     .buttonStyle(.plain)
-                    ActionRow("Restore notes from backup", "arrow.down.document") { importer = true }
+                    ActionRow("Restore notes from backup", "doc.badge.arrow.down") { importer = true }
                     GroupLabel("About")
                     InfoRow("Kanōn", "JellyFangThunderBucket")
                     InfoRow("Version", Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.1")

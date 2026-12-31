@@ -312,7 +312,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
 
         let copy = UIButton(type: .system)
         copy.tintColor = Ink.accent
-        copy.setImage(UIImage(systemName: "document.on.document"), for: .normal)
+        copy.setImage(UIImage(systemName: "doc.on.doc"), for: .normal)
         copy.accessibilityLabel = "Copy code"
         copy.accessibilityIdentifier = "copyCode"
         copy.addAction(UIAction { [weak self] _ in self?.copyCode(block.id) }, for: .touchUpInside)
@@ -757,6 +757,13 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
     private func toolbar(forCode: Bool, pending: Bool = false) -> UIToolbar {
         let bar = UIToolbar()
         bar.tintColor = Ink.accent
+        let appearance = UIToolbarAppearance()
+        appearance.configureWithOpaqueBackground()
+        appearance.backgroundColor = Ink.surface
+        appearance.shadowColor = Ink.border
+        bar.standardAppearance = appearance
+        bar.scrollEdgeAppearance = appearance
+        bar.isTranslucent = false
         bar.sizeToFit()
         let fence = UIBarButtonItem(title: "```", style: .plain, target: self, action: #selector(fenceButton))
         fence.setTitleTextAttributes([.font: UIFont.monospacedSystemFont(ofSize: 19, weight: .semibold)], for: .normal)
@@ -873,7 +880,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         button.setImage(UIImage(systemName: "checkmark"), for: .normal)
         UIAccessibility.post(notification: .announcement, argument: "Code copied")
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { [weak button] in
-            button?.setImage(UIImage(systemName: "document.on.document"), for: .normal)
+            button?.setImage(UIImage(systemName: "doc.on.doc"), for: .normal)
         }
     }
 
@@ -952,7 +959,7 @@ extension NotebookController: UIContextMenuInteractionDelegate {
 
     private func codeMenu(_ id: UUID) -> UIMenu {
         UIMenu(children: [
-            UIAction(title: "Copy", image: UIImage(systemName: "document.on.document")) { [weak self] _ in self?.copyCode(id) },
+            UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in self?.copyCode(id) },
             UIAction(title: "Change language", image: UIImage(systemName: "textformat")) { [weak self] _ in self?.editLanguage(id) },
             UIAction(title: "Duplicate block", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in self?.duplicateCode(id) },
             UIAction(title: "Delete block", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in self?.removeCode(id) }
