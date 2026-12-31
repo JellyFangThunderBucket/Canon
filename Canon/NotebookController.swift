@@ -1,0 +1,718 @@
+import UIKit
+
+private final class WritingView: UITextView {
+    let blockID: UUID
+    let isCode: Bool
+    var projection: ProseInk?
+    var widthChanged: (() -> Void)?
+    private var previousWidth: CGFloat = 0
+
+    init(id: UUID, isCode: Bool) {
+        self.blockID = id
+        self.isCode = isCode
+        super.init(frame: .zero, textContainer: nil)
+        // Explicitly use TextKit 1 for unwrapped lines and line-fragment measurement.
+        _ = layoutManager
+        backgroundColor = .clear
+        tintColor = Ink.green
+        textColor = Ink.text
+        font = isCode ? Ink.code : Ink.body
+        translatesAutoresizingMaskIntoConstraints = false
+        textContainer.lineFragmentPadding = 0
+        textContainerInset = isCode ? UIEdgeInsets(top: 5, left: 14, bottom: 12, right: 14)
+                                    : UIEdgeInsets(top: 3, left: 0, bottom: 3, right: 0)
+        isScrollEnabled = isCode
+        alwaysBounceVertical = false
+        showsVerticalScrollIndicator = false
+        showsHorizontalScrollIndicator = isCode
+        directionalLockEnabled = true
+        contentInsetAdjustmentBehavior = .never
+        keyboardDismissMode = .none
+        accessibilityIdentifier = isCode ? "codeEditor" : "proseEditor"
+        accessibilityLabel = isCode ? "Code" : "Note text"
+        if isCode {
+            disableSmartInput()
+            textContainer.widthTracksTextView = false
+            textContainer.heightTracksTextView = false
+            textContainer.size = CGSize(width: 1_000_000, height: .greatestFiniteMagnitude)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func disableSmartInput() {
+        autocorrectionType = .no
+        spellCheckingType = .no
+        autocapitalizationType = .none
+        smartQuotesType = .no
+        smartDashesType = .no
+        smartInsertDeleteType = .no
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if bounds.width != previousWidth {
+            previousWidth = bounds.width
+            widthChanged?()
+        }
+    }
+
+    func measuredHeight() -> CGFloat {
+        if !isCode {
+            return max(ceil(Ink.body.lineHeight) + 6,
+                       ceil(sizeThatFits(CGSize(width: max(1, bounds.width), height: .greatestFiniteMagnitude)).height))
+        }
+        layoutManager.ensureLayout(for: textContainer)
+        let lastLine = max(layoutManager.usedRect(for: textContainer).maxY,
+                           layoutManager.extraLineFragmentRect.maxY)
+        return ceil(max(Ink.code.lineHeight, lastLine)) + textContainerInset.top + textContainerInset.bottom
+    }
+}
+
+private final class BlockRow {
+    let container: UIView
+    let editor: WritingView
+    let height: NSLayoutConstraint
+    var languageButton: UIButton?
+    var languageField: UITextField?
+    var copyButton: UIButton?
+
+    init(container: UIView, editor: WritingView) {
+        self.container = container
+        self.editor = editor
+        height = editor.heightAnchor.constraint(equalToConstant: editor.measuredHeight())
+        height.isActive = true
+    }
+}
+
+final class NotebookController: UIViewController, UITextViewDelegate, UITextFieldDelegate {
+    private var note: MarkdownNote
+    private let onChange: (String) -> Void
+    private let scroll = UIScrollView()
+    private let stack = UIStackView()
+    private var rows: [UUID: BlockRow] = [:]
+    private weak var activeEditor: WritingView?
+    private var pendingLanguageID: UUID?
+    private var didStart = false
+    private var adjustingText = false
+    private var caretUpdateScheduled = false
+    private var initialFocusID: UUID? {
+        note.blocks.last.flatMap { block in
+            if case .code(let fence) = block.content, fence.openingBreak.isEmpty { return block.id }
+            return nil
+        }
+    }
+
+    init(source: String, onChange: @escaping (String) -> Void) {
+        note = MarkdownNote(source)
+        self.onChange = onChange
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = Ink.paper
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.keyboardDismissMode = .interactive
+        scroll.alwaysBounceVertical = true
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.accessibilityIdentifier = "noteScroll"
+        view.addSubview(scroll)
+
+        stack.axis = .vertical
+        stack.alignment = .fill
+        stack.spacing = 10
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(stack)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: view.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 12),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24),
+            stack.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 22),
+            stack.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -22),
+            stack.widthAnchor.constraint(equalTo: scroll.contentLayoutGuide.widthAnchor, constant: -44)
+        ])
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapPaper(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delegate = self
+        scroll.addGestureRecognizer(tap)
+        pendingLanguageID = initialFocusID
+        reconcile()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard !didStart else { return }
+        didStart = true
+        if let pendingLanguageID {
+            rows[pendingLanguageID]?.languageField?.becomeFirstResponder()
+        } else if note.markdown.isEmpty, let first = note.blocks.first {
+            focus(first.id)
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if scroll.bounds.height > 0, scroll.bounds.height != lastViewportHeight {
+            lastViewportHeight = scroll.bounds.height
+            scheduleCaretUpdate()
+        }
+    }
+
+    private var lastViewportHeight: CGFloat = 0
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory else { return }
+        for block in note.blocks {
+            if let row = rows[block.id] { render(block, in: row, replacing: false) }
+        }
+    }
+
+    private func blockIndex(_ id: UUID) -> Int? {
+        note.blocks.firstIndex { $0.id == id }
+    }
+
+    private func reconcile() {
+        let current = Set(note.blocks.map(\.id))
+        for id in Array(rows.keys) where !current.contains(id) {
+            rows.removeValue(forKey: id)?.container.removeFromSuperview()
+        }
+
+        for (index, block) in note.blocks.enumerated() {
+            let row: BlockRow
+            if let existing = rows[block.id] {
+                row = existing
+                if stack.arrangedSubviews.firstIndex(of: row.container) != index {
+                    stack.removeArrangedSubview(row.container)
+                    stack.insertArrangedSubview(row.container, at: index)
+                }
+            } else {
+                row = makeRow(block)
+                rows[block.id] = row
+                stack.insertArrangedSubview(row.container, at: index)
+            }
+            render(block, in: row, replacing: true)
+        }
+    }
+
+    private func makeRow(_ block: NoteBlock) -> BlockRow {
+        let isCode: Bool
+        if case .code = block.content { isCode = true } else { isCode = false }
+        let editor = WritingView(id: block.id, isCode: isCode)
+        editor.delegate = self
+        editor.inputAccessoryView = toolbar(forCode: isCode)
+        editor.widthChanged = { [weak self, weak editor] in
+            guard let self, let editor else { return }
+            self.updateHeight(editor)
+        }
+        guard isCode else { return BlockRow(container: editor, editor: editor) }
+
+        let card = UIView()
+        card.backgroundColor = Ink.codePaper
+        card.layer.cornerRadius = 15
+        card.layer.cornerCurve = .continuous
+        card.layer.borderColor = Ink.border.cgColor
+        card.layer.borderWidth = 1 / UIScreen.main.scale
+        card.clipsToBounds = true
+
+        let header = UIStackView()
+        header.alignment = .center
+        header.spacing = 3
+        header.translatesAutoresizingMaskIntoConstraints = false
+
+        let label = UIButton(type: .system)
+        label.tintColor = Ink.text
+        label.contentHorizontalAlignment = .leading
+        label.titleLabel?.font = .preferredFont(forTextStyle: .subheadline)
+        label.titleLabel?.adjustsFontForContentSizeCategory = true
+        label.accessibilityIdentifier = "codeLanguage"
+        label.addAction(UIAction { [weak self] _ in self?.editLanguage(block.id) }, for: .touchUpInside)
+
+        let field = UITextField()
+        field.placeholder = "Language (optional)"
+        field.font = .preferredFont(forTextStyle: .subheadline)
+        field.adjustsFontForContentSizeCategory = true
+        field.textColor = Ink.text
+        field.tintColor = Ink.green
+        field.autocorrectionType = .no
+        field.spellCheckingType = .no
+        field.autocapitalizationType = .none
+        field.smartQuotesType = .no
+        field.smartDashesType = .no
+        field.smartInsertDeleteType = .no
+        field.returnKeyType = .continue
+        field.accessibilityIdentifier = "fenceLanguage"
+        field.inputAccessoryView = toolbar(forCode: true)
+        field.delegate = self
+        field.addAction(UIAction { [weak self, weak field] _ in
+            guard let self, let index = self.blockIndex(block.id), let field,
+                  case .code(var fence) = self.note.blocks[index].content else { return }
+            fence.info = field.text ?? ""
+            self.note.blocks[index].content = .code(fence)
+            self.save()
+        }, for: .editingChanged)
+
+        let copy = UIButton(type: .system)
+        copy.tintColor = Ink.green
+        copy.setImage(UIImage(systemName: "document.on.document"), for: .normal)
+        copy.accessibilityLabel = "Copy code"
+        copy.accessibilityIdentifier = "copyCode"
+        copy.addAction(UIAction { [weak self] _ in self?.copyCode(block.id) }, for: .touchUpInside)
+        copy.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        copy.heightAnchor.constraint(equalToConstant: 44).isActive = true
+
+        header.addArrangedSubview(label)
+        header.addArrangedSubview(field)
+        header.addArrangedSubview(copy)
+        card.addSubview(header)
+        card.addSubview(editor)
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: card.topAnchor, constant: 2),
+            header.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
+            header.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -4),
+            editor.topAnchor.constraint(equalTo: header.bottomAnchor),
+            editor.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            editor.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            editor.bottomAnchor.constraint(equalTo: card.bottomAnchor)
+        ])
+
+        let row = BlockRow(container: card, editor: editor)
+        row.languageButton = label
+        row.languageField = field
+        row.copyButton = copy
+        return row
+    }
+
+    private func render(_ block: NoteBlock, in row: BlockRow, replacing: Bool) {
+        let editor = row.editor
+        switch block.content {
+        case .prose(let source):
+            let editing = editor.isFirstResponder
+            let projection = ProseInk.render(source, editing: editing)
+            if !editing || !replacing || editor.text != source {
+                setText(projection.attributed, in: editor)
+            }
+            editor.projection = editing ? nil : projection
+        case .code(let fence):
+            let tag = fence.language
+            let name = Ink.languageNames[tag.lowercased()] ?? (tag.isEmpty ? "Plain text" : tag)
+            let isPending = pendingLanguageID == block.id
+            row.languageButton?.setTitle(name, for: .normal)
+            row.languageButton?.accessibilityHint = "Change the code language"
+            row.languageButton?.isHidden = isPending
+            row.languageField?.isHidden = !isPending
+            if row.languageField?.text != fence.info { row.languageField?.text = fence.info }
+            row.copyButton?.isEnabled = !fence.text.isEmpty
+            setText(Ink.codeAttributes(fence.text, language: tag), in: editor)
+        }
+        updateHeight(editor)
+    }
+
+    private func setText(_ attributed: NSAttributedString, in editor: WritingView) {
+        guard editor.markedTextRange == nil else { return }
+        let wasAdjusting = adjustingText
+        adjustingText = true
+        let selection = editor.selectedRange
+        if editor.text != attributed.string {
+            editor.attributedText = attributed
+        } else if attributed.length > 0 {
+            editor.textStorage.beginEditing()
+            attributed.enumerateAttributes(in: NSRange(location: 0, length: attributed.length)) { attributes, range, _ in
+                editor.textStorage.setAttributes(attributes, range: range)
+            }
+            editor.textStorage.endEditing()
+        }
+        if selection.location != NSNotFound {
+            let location = min(selection.location, attributed.length)
+            let clamped = NSRange(location: location, length: min(selection.length, attributed.length - location))
+            if editor.selectedRange != clamped { editor.selectedRange = clamped }
+        }
+        editor.typingAttributes = [
+            .font: editor.isCode ? Ink.code : Ink.body,
+            .foregroundColor: Ink.text
+        ]
+        adjustingText = wasAdjusting
+    }
+
+    private func updateHeight(_ editor: WritingView) {
+        guard let row = rows[editor.blockID], editor.bounds.width > 0 else { return }
+        let newHeight = editor.measuredHeight()
+        if row.height.constant != newHeight { row.height.constant = newHeight }
+    }
+
+    private func save() { onChange(note.markdown) }
+
+    private func showRawProse(in editor: WritingView) {
+        guard let projection = editor.projection, let index = blockIndex(editor.blockID),
+              case .prose(let source) = note.blocks[index].content else { return }
+        let selection = editor.selectedRange
+        let location = projection.sourceOffset(forDisplayOffset: selection.location)
+        let end = projection.sourceOffset(forDisplayOffset: NSMaxRange(selection))
+        editor.projection = nil
+        setText(ProseInk.render(source, editing: true).attributed, in: editor)
+        editor.selectedRange = NSRange(location: location, length: end - location)
+        updateHeight(editor)
+    }
+
+    private func focus(_ id: UUID, at offset: Int = 0) {
+        guard let row = rows[id] else { return }
+        view.layoutIfNeeded()
+        row.editor.becomeFirstResponder()
+        showRawProse(in: row.editor)
+        let length = (row.editor.text ?? "").utf16.count
+        row.editor.selectedRange = NSRange(location: min(offset, length), length: 0)
+        scheduleCaretUpdate()
+    }
+
+    private func focusSoon(_ id: UUID, at offset: Int = 0) {
+        DispatchQueue.main.async { [weak self] in self?.focus(id, at: offset) }
+    }
+
+    func textViewDidBeginEditing(_ textView: UITextView) {
+        guard let editor = textView as? WritingView else { return }
+        activeEditor = editor
+        if editor.isCode && pendingLanguageID == editor.blockID {
+            beginCode(editor.blockID, focusEditor: false)
+        }
+        DispatchQueue.main.async { [weak self, weak editor] in
+            guard let self, let editor, editor.isFirstResponder else { return }
+            self.showRawProse(in: editor)
+            self.scheduleCaretUpdate()
+        }
+    }
+
+    func textViewDidEndEditing(_ textView: UITextView) {
+        guard let editor = textView as? WritingView else { return }
+        if activeEditor === editor { activeEditor = nil }
+        if !editor.isCode, let index = blockIndex(editor.blockID), let row = rows[editor.blockID] {
+            render(note.blocks[index], in: row, replacing: true)
+        }
+    }
+
+    func textViewDidChange(_ textView: UITextView) {
+        guard !adjustingText, let editor = textView as? WritingView,
+              let index = blockIndex(editor.blockID) else { return }
+        switch note.blocks[index].content {
+        case .prose:
+            note.blocks[index].content = .prose(editor.text)
+        case .code(var fence):
+            fence.replaceText(editor.text)
+            note.blocks[index].content = .code(fence)
+        }
+        save()
+        if let row = rows[editor.blockID] { render(note.blocks[index], in: row, replacing: false) }
+        updateHeight(editor)
+        scheduleCaretUpdate()
+    }
+
+    func textViewDidChangeSelection(_ textView: UITextView) {
+        if !adjustingText { scheduleCaretUpdate() }
+    }
+
+    func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+        guard let editor = textView as? WritingView, editor.markedTextRange == nil,
+              let index = blockIndex(editor.blockID) else { return true }
+        if let projection = editor.projection {
+            let start = projection.sourceOffset(forDisplayOffset: range.location)
+            let end = projection.sourceOffset(forDisplayOffset: NSMaxRange(range))
+            showRawProse(in: editor)
+            editor.selectedRange = NSRange(location: start, length: end - start)
+            // This only occurs if input arrives before the post-tap caret is projected.
+            DispatchQueue.main.async { [weak editor] in
+                if text.isEmpty { editor?.deleteBackward() } else { editor?.insertText(text) }
+            }
+            return false
+        }
+
+        let source = (editor.text ?? "") as NSString
+        let candidate = source.replacingCharacters(in: range, with: text)
+        let caret = range.location + text.utf16.count
+        let inserted = NSRange(location: range.location, length: text.utf16.count)
+
+        if editor.isCode {
+            guard text == "`" || text == "```" else { return true }
+            let parts = MarkdownNote.lines(around: inserted, in: candidate)
+            guard case .code(let fence) = note.blocks[index].content,
+                  MarkdownNote.isClosing(parts.line, minimum: fence.ticks.count) else { return true }
+            exitCode(index, before: parts.before, closingLine: parts.line, after: parts.after)
+            return false
+        }
+
+        if text == "`" || text == "```" {
+            let parts = MarkdownNote.lines(around: inserted, in: candidate)
+            if parts.line.hasPrefix("```"), caret == parts.before.utf16.count + 3 {
+                let remainder = String(parts.line.dropFirst(3))
+                let after = remainder.isEmpty ? parts.after : remainder + parts.ending + parts.after
+                let hasFollowingContent = !after.isEmpty || index + 1 < note.blocks.count
+                var fence = CodeFence(ticks: "```", info: "", openingBreak: parts.ending)
+                if hasFollowingContent { fence.finish() }
+                let code = NoteBlock(content: .code(fence))
+                pendingLanguageID = code.id
+                splitProse(index, before: parts.before, code: code, after: after)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.view.layoutIfNeeded()
+                    self.rows[code.id]?.languageField?.becomeFirstResponder()
+                    self.scheduleCaretUpdate()
+                }
+                return false
+            }
+        }
+
+        if text.contains("`") || text.contains(where: \.isNewline) {
+            let parsed = MarkdownNote.parse(candidate)
+            if parsed.contains(where: { if case .code = $0 { return true }; return false }) {
+                replaceWithPastedBlocks(index, content: parsed, caret: caret)
+                return false
+            }
+        }
+        return true
+    }
+
+    private func splitProse(_ index: Int, before: String, code: NoteBlock, after: String) {
+        var replacement: [NoteBlock] = []
+        if !before.isEmpty {
+            note.blocks[index].content = .prose(before)
+            replacement.append(note.blocks[index])
+        }
+        replacement.append(code)
+        if !after.isEmpty { replacement.append(NoteBlock(content: .prose(after))) }
+        note.blocks.replaceSubrange(index...index, with: replacement)
+        reconcile()
+        save()
+    }
+
+    private func replaceWithPastedBlocks(_ index: Int, content: [NoteContent], caret: Int) {
+        var replacement = content.map { NoteBlock(content: $0) }
+        if case .prose = replacement[0].content {
+            note.blocks[index].content = replacement[0].content
+            replacement[0] = note.blocks[index]
+        }
+        var remaining = caret
+        var destination = replacement.last!.id
+        var offset = 0
+        for block in replacement {
+            let length = block.content.markdown.utf16.count
+            if remaining < length || block.id == replacement.last?.id {
+                destination = block.id
+                switch block.content {
+                case .prose: offset = remaining
+                case .code(let fence): offset = max(0, remaining - (fence.ticks + fence.info + fence.openingBreak).utf16.count)
+                }
+                break
+            }
+            remaining -= length
+        }
+
+        // An unclosed paste in the middle of the document must not swallow later boxes on reload.
+        if index + 1 < note.blocks.count, let last = replacement.indices.last,
+           case .code(var fence) = replacement[last].content, fence.closing == nil {
+            fence.finish()
+            replacement[last].content = .code(fence)
+        }
+        note.blocks.replaceSubrange(index...index, with: replacement)
+        reconcile()
+        save()
+        focusSoon(destination, at: offset)
+    }
+
+    func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange,
+                   replacementString string: String) -> Bool {
+        !string.contains("`") && !string.contains(where: \.isNewline)
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        if let pendingLanguageID { beginCode(pendingLanguageID, focusEditor: true) }
+        return false
+    }
+
+    private func beginCode(_ id: UUID, focusEditor: Bool) {
+        guard let index = blockIndex(id), case .code(var fence) = note.blocks[index].content else { return }
+        if fence.openingBreak.isEmpty { fence.openingBreak = "\n" }
+        note.blocks[index].content = .code(fence)
+        pendingLanguageID = nil
+        if focusEditor { focus(id) }
+        if let row = rows[id] { render(note.blocks[index], in: row, replacing: true) }
+        save()
+    }
+
+    private func exitCode(_ index: Int, before: String? = nil, closingLine: String? = nil, after: String = "") {
+        guard case .code(var fence) = note.blocks[index].content else { return }
+        if var before {
+            let separator = before.last.flatMap { $0.isNewline ? String($0) : nil } ?? ""
+            if !separator.isEmpty { before.removeLast() }
+            fence.text = before
+            fence.closingBreak = separator
+        }
+        if let closingLine {
+            fence.closing = closingLine + (fence.openingBreak.isEmpty ? "\n" : fence.openingBreak)
+        }
+        fence.finish()
+        note.blocks[index].content = .code(fence)
+
+        let next = index + 1
+        let id: UUID
+        if next < note.blocks.count, case .prose(let existing) = note.blocks[next].content {
+            note.blocks[next].content = .prose(after + existing)
+            id = note.blocks[next].id
+        } else {
+            let prose = NoteBlock(content: .prose(after))
+            note.blocks.insert(prose, at: next)
+            id = prose.id
+        }
+        reconcile()
+        save()
+        focusSoon(id)
+    }
+
+    private func toolbar(forCode: Bool) -> UIToolbar {
+        let bar = UIToolbar()
+        bar.tintColor = Ink.green
+        bar.sizeToFit()
+        let fence = UIBarButtonItem(image: UIImage(systemName: "chevron.left.forwardslash.chevron.right"),
+                                    style: .plain, target: self, action: #selector(fenceButton))
+        fence.accessibilityLabel = forCode ? "Exit code block" : "Insert code block"
+        fence.accessibilityIdentifier = forCode ? "exitCodeBlock" : "insertCodeBlock"
+        let indent = UIBarButtonItem(image: UIImage(systemName: "increase.indent"),
+                                     style: .plain, target: self, action: #selector(indentCode))
+        indent.accessibilityLabel = "Indent"
+        indent.accessibilityIdentifier = "indentCode"
+        let spacer = UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)
+        let done = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(dismissKeyboard))
+        bar.items = forCode ? [fence, indent, spacer, done] : [fence, spacer, done]
+        return bar
+    }
+
+    @objc private func fenceButton() {
+        if let pendingLanguageID, rows[pendingLanguageID]?.languageField?.isFirstResponder == true {
+            beginCode(pendingLanguageID, focusEditor: true)
+            return
+        }
+        guard let editor = activeEditor, let index = blockIndex(editor.blockID) else { return }
+        if editor.isCode { exitCode(index); return }
+
+        showRawProse(in: editor)
+        let source = (editor.text ?? "") as NSString
+        let range = editor.selectedRange
+        var before = source.substring(to: range.location)
+        let selection = source.substring(with: range)
+        let after = source.substring(from: NSMaxRange(range))
+        if !before.isEmpty && before.last?.isNewline != true { before += "\n" }
+        var fence = CodeFence(ticks: "```", info: "", openingBreak: "\n")
+        fence.replaceText(selection)
+        fence.finish()
+        let code = NoteBlock(content: .code(fence))
+        splitProse(index, before: before, code: code, after: after)
+        focusSoon(code.id, at: selection.utf16.count)
+    }
+
+    @objc private func indentCode() {
+        if activeEditor?.isCode == true { activeEditor?.insertText("\t") }
+    }
+
+    @objc private func dismissKeyboard() { view.endEditing(true) }
+
+    @objc private func tapPaper(_ gesture: UITapGestureRecognizer) {
+        guard let last = note.blocks.last, let row = rows[last.id] else { return }
+        let location = gesture.location(in: stack)
+        if location.y < row.container.frame.maxY {
+            if let index = note.blocks.firstIndex(where: {
+                guard let row = rows[$0.id], !$0.content.markdown.isEmpty else { return false }
+                return row.container.frame.minY > location.y
+            }), case .prose = note.blocks[index].content {
+                focus(note.blocks[index].id)
+            }
+            return
+        }
+        switch last.content {
+        case .prose(let source):
+            focus(last.id, at: source.utf16.count)
+        case .code:
+            if pendingLanguageID == last.id { beginCode(last.id, focusEditor: false) }
+            exitCode(note.blocks.count - 1)
+        }
+    }
+
+    private func copyCode(_ id: UUID) {
+        guard let index = blockIndex(id), case .code(let fence) = note.blocks[index].content,
+              let button = rows[id]?.copyButton else { return }
+        UIPasteboard.general.string = fence.text
+        button.setImage(UIImage(systemName: "checkmark"), for: .normal)
+        UIAccessibility.post(notification: .announcement, argument: "Code copied")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { [weak button] in
+            button?.setImage(UIImage(systemName: "document.on.document"), for: .normal)
+        }
+    }
+
+    private func editLanguage(_ id: UUID) {
+        guard let index = blockIndex(id), case .code(let original) = note.blocks[index].content else { return }
+        let alert = UIAlertController(title: "Code language", message: nil, preferredStyle: .alert)
+        alert.addTextField { field in
+            field.text = original.language
+            field.placeholder = "Plain text"
+            field.autocapitalizationType = .none
+            field.autocorrectionType = .no
+            field.smartQuotesType = .no
+            field.smartDashesType = .no
+        }
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Done", style: .default) { [weak self, weak alert] _ in
+            guard let self, let index = self.blockIndex(id),
+                  case .code(var fence) = self.note.blocks[index].content,
+                  let row = self.rows[id] else { return }
+            let language = alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if language != original.language {
+                fence.info = language.replacingOccurrences(of: "`", with: "")
+                self.note.blocks[index].content = .code(fence)
+                self.render(self.note.blocks[index], in: row, replacing: true)
+                self.save()
+            }
+        })
+        present(alert, animated: true)
+    }
+
+    private func scheduleCaretUpdate() {
+        guard !caretUpdateScheduled else { return }
+        caretUpdateScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.caretUpdateScheduled = false
+            guard !self.scroll.isDragging, !self.scroll.isDecelerating else { return }
+            self.view.layoutIfNeeded()
+            if let editor = self.activeEditor, editor.isFirstResponder,
+               let selection = editor.selectedTextRange {
+                let caret = editor.caretRect(for: selection.end)
+                if editor.isCode {
+                    editor.scrollRectToVisible(caret.insetBy(dx: -14, dy: 0), animated: false)
+                }
+                let verticalCaret = editor.convert(caret, to: self.scroll)
+                self.scroll.scrollRectToVisible(CGRect(x: 0, y: verticalCaret.minY - 16,
+                                                       width: 1, height: verticalCaret.height + 32), animated: false)
+            } else if let id = self.pendingLanguageID, let field = self.rows[id]?.languageField,
+                      field.isFirstResponder {
+                self.scroll.scrollRectToVisible(field.convert(field.bounds, to: self.scroll).insetBy(dx: 0, dy: -12),
+                                                animated: false)
+            }
+        }
+    }
+}
+
+extension NotebookController: UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        var candidate = touch.view
+        while let view = candidate, view !== scroll {
+            if view is UITextView || view is UIControl { return false }
+            candidate = view.superview
+        }
+        return true
+    }
+}

@@ -1,0 +1,146 @@
+import Foundation
+
+struct CodeFence: Equatable {
+    var ticks: String
+    var info: String
+    var openingBreak: String
+    var text: String = ""
+    var closing: String?
+    var closingBreak: String = ""
+
+    var language: String {
+        info.split(whereSeparator: { $0.isWhitespace }).first.map(String.init) ?? ""
+    }
+
+    var markdown: String {
+        ticks + info + openingBreak + text + closingBreak + (closing ?? "")
+    }
+
+    mutating func replaceText(_ newText: String) {
+        text = newText
+        if closing != nil && !newText.isEmpty && closingBreak.isEmpty {
+            closingBreak = openingBreak.isEmpty ? "\n" : openingBreak
+        }
+        if openingBreak.isEmpty && !newText.isEmpty { openingBreak = "\n" }
+
+        // Literal fence lines pasted into code need a longer outer fence.
+        let longest = newText.split(whereSeparator: \.isNewline)
+            .filter { MarkdownNote.isClosing(String($0)) }
+            .map { $0.prefix(while: { $0 == "`" }).count }
+            .max() ?? 0
+        if longest >= ticks.count {
+            let widened = String(repeating: "`", count: longest + 1)
+            if let closing {
+                self.closing = widened + closing.dropFirst(closing.prefix(while: { $0 == "`" }).count)
+            }
+            ticks = widened
+        }
+    }
+
+    mutating func finish() {
+        if openingBreak.isEmpty { openingBreak = "\n" }
+        if closing == nil { closing = ticks + openingBreak }
+        if let closing, closing.last?.isNewline != true { self.closing = closing + openingBreak }
+        if !text.isEmpty && closingBreak.isEmpty { closingBreak = openingBreak }
+    }
+}
+
+enum NoteContent: Equatable {
+    case prose(String)
+    case code(CodeFence)
+
+    var markdown: String {
+        switch self {
+        case .prose(let text): return text
+        case .code(let fence): return fence.markdown
+        }
+    }
+}
+
+struct NoteBlock: Identifiable, Equatable {
+    let id = UUID()
+    var content: NoteContent
+}
+
+struct MarkdownNote {
+    var blocks: [NoteBlock]
+    var markdown: String {
+        var source = ""
+        for block in blocks {
+            let text = block.content.markdown
+            guard !text.isEmpty else { continue }
+            if !source.isEmpty && source.last?.isNewline != true { source += "\n" }
+            source += text
+        }
+        return source
+    }
+
+    init(_ source: String) {
+        blocks = Self.parse(source).map { NoteBlock(content: $0) }
+        if blocks.isEmpty { blocks = [NoteBlock(content: .prose(""))] }
+    }
+
+    static func parse(_ source: String) -> [NoteContent] {
+        var content: [NoteContent] = []
+        var prose = ""
+        var openFence: CodeFence?
+
+        var lineStart = source.startIndex
+        while lineStart < source.endIndex {
+            let lineEnd = source[lineStart...].firstIndex(where: \.isNewline) ?? source.endIndex
+            let nextLine = lineEnd == source.endIndex ? lineEnd : source.index(after: lineEnd)
+            let line = String(source[lineStart..<lineEnd])
+            let ending = String(source[lineEnd..<nextLine])
+            lineStart = nextLine
+
+            if var fence = openFence {
+                if isClosing(line, minimum: fence.ticks.count) {
+                    if fence.text.last?.isNewline == true {
+                        fence.closingBreak = String(fence.text.removeLast())
+                    }
+                    fence.closing = line + ending
+                    content.append(.code(fence))
+                    openFence = nil
+                } else {
+                    fence.text += line + ending
+                    openFence = fence
+                }
+            } else if let fence = opening(line, ending: ending) {
+                if !prose.isEmpty { content.append(.prose(prose)) }
+                prose = ""
+                openFence = fence
+            } else {
+                prose += line + ending
+            }
+        }
+
+        if let openFence {
+            content.append(.code(openFence))
+        } else {
+            content.append(.prose(prose))
+        }
+        return content
+    }
+
+    static func opening(_ line: String, ending: String) -> CodeFence? {
+        let ticks = line.prefix(while: { $0 == "`" })
+        let info = line.dropFirst(ticks.count)
+        guard ticks.count >= 3, !info.contains("`") else { return nil }
+        return CodeFence(ticks: String(ticks), info: String(info), openingBreak: ending)
+    }
+
+    static func isClosing(_ line: String, minimum: Int = 3) -> Bool {
+        let ticks = line.prefix(while: { $0 == "`" })
+        return ticks.count >= minimum && line.dropFirst(ticks.count).allSatisfy { $0 == " " || $0 == "\t" }
+    }
+
+    /// UTF-16 ranges match UITextView, including selections around emoji.
+    static func lines(around selection: NSRange, in text: String) -> (before: String, line: String, ending: String, after: String) {
+        let source = text as NSString
+        let range = source.lineRange(for: selection)
+        let line = source.substring(with: range)
+        let ending = line.last.flatMap { $0.isNewline ? String($0) : nil } ?? ""
+        return (source.substring(to: range.location), String(line.dropLast(ending.count)), ending,
+                source.substring(from: NSMaxRange(range)))
+    }
+}
