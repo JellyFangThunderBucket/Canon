@@ -221,7 +221,8 @@ final class NotebookTests: XCTestCase {
 
 
 
-    func testCodeContextualMenuAndDarkAppearance() {
+    func testLanguageContextualMenuAndDarkAppearance() {
+        defer { XCUIDevice.shared.orientation = .portrait }
         let app = XCUIApplication()
         app.launchEnvironment["CANON_TEST_NOTE_ID"] = UUID().uuidString
         app.launchEnvironment["CANON_TEST_LEGACY_MARKDOWN"] = "Text\n```text\n  original  \n```"
@@ -236,11 +237,18 @@ final class NotebookTests: XCTestCase {
         let input = app.alerts.textFields.firstMatch
         XCTAssertTrue(input.waitForExistence(timeout: 5))
         input.tap()
-        if app.buttons["Continue"].exists { app.buttons["Continue"].tap() }
         input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4) + "swift")
         app.alerts.buttons["Done"].tap()
         XCTAssertEqual(app.buttons["codeLanguage"].label, "Swift")
         XCTAssertEqual(code.value as? String, "  original  ")
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        app.buttons["codeBlockActions"].tap()
+        XCTAssertTrue(changeLanguage.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.frame.contains(changeLanguage.frame))
+        record("Landscape code contextual menu")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.12)).tap()
+        XCUIDevice.shared.orientation = .portrait
 
         app.buttons["actionsDrawer"].tap()
         let settings = app.buttons["Settings"]
