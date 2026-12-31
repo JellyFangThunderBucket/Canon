@@ -62,16 +62,16 @@ struct NotebookSettings: View {
                 if (error as? CocoaError)?.code != .userCancelled { message = error.localizedDescription }
             }
         }
-        .alert("Restore notes?", isPresented: Binding(get: { backup != nil }, set: { if !$0 { backup = nil } })) {
+        .alert("Restore notes?", isPresented: Binding(get: { backup != nil }, set: { if !$0 { backup = nil } }),
+               presenting: backup) { validated in
             Button("Cancel", role: .cancel) { backup = nil }
             Button("Restore notes") {
-                guard let backup else { return }
-                store.change { $0.merge(backup) }
+                store.change { $0.merge(validated) }
                 self.backup = nil
                 message = "Backup restored."
             }
-        } message: {
-            Text("This backup contains \(backup?.notes.count ?? 0) notes. Conflicting notes are imported as copies.")
+        } message: { validated in
+            Text("This backup contains \(validated.notes.count) notes. Conflicting notes are imported as copies.")
         }
         .alert("Backup", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("OK", role: .cancel) { message = nil }

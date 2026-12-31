@@ -50,55 +50,25 @@ struct Notebook: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: drawer == .right ? .trailing : .leading) {
-                VStack(spacing: 0) {
-                    navigation
-                    if let note {
-                        NotebookSurface(note: note, settings: store.data.settings, link: editor,
-                                        onChange: { document in
-                                            dismissUndoNotice()
-                                            store.edit(note.id) { $0.document = document }
-                                        },
-                                        onFormatting: { present(.format) },
-                                        onDeletion: { action in showUndoNotice(action) })
-                            .id(note.id)
-                    } else {
-                        VStack {
-                            Spacer()
-                            Button { store.change { $0.newNote() } } label: {
-                                Label("New note", systemImage: "square.and.pencil")
-                            }
-                            .buttonStyle(.bordered)
-                            Spacer()
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                }
-                .overlay(alignment: .bottom) {
-                    if let undoDeletion, let notice = undoNoticeID, drawer == nil {
-                        HStack {
-                            Text("Code block deleted").font(.footnote)
-                            Spacer()
-                            Button("Undo") { dismissUndoNotice(); undoDeletion() }.fontWeight(.semibold)
-                            Button(action: dismissUndoNotice) {
-                                Image(systemName: "xmark").frame(width: 44, height: 44)
-                            }.accessibilityLabel("Dismiss undo notice")
-                        }
-                        .padding(.leading, 16)
-                        .background(Color(uiColor: Ink.surface))
-                        .overlay(alignment: .top) { Rule() }
-                        .task(id: notice) {
-                            try? await Task.sleep(for: .seconds(6))
-                            if !Task.isCancelled && notice == undoNoticeID { dismissUndoNotice() }
-                        }
-                    }
-                }
-                .accessibilityHidden(drawer != nil)
-                .ignoresSafeArea(.keyboard, edges: .bottom)
+                editorPage
+                    .accessibilityHidden(drawer != nil)
+                    .ignoresSafeArea(.keyboard, edges: .bottom)
 
                 if let drawer {
                     Button { closeDrawer() } label: { Color.black.opacity(0.22).ignoresSafeArea() }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Dismiss drawer")
+                    HStack {
+                        if drawer == .right {
+                            iconButton("Notebook", icon: "sidebar.left", id: "switchToNotebook") { openDrawer(.left) }
+                        }
+                        Spacer()
+                        if drawer == .left {
+                            iconButton("Actions", icon: "ellipsis", id: "switchToActions") { openDrawer(.right) }
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(maxHeight: .infinity, alignment: .top)
                     if drawer == .left {
                         notebookDrawer.frame(width: geometry.size.width * 0.80)
                             .transition(.move(edge: .leading))
@@ -107,6 +77,9 @@ struct Notebook: View {
                             .transition(.move(edge: .trailing))
                     }
                 }
+            }
+            .overlay(alignment: .bottom) {
+                if drawer == nil { undoNotice }
             }
         }
         .background(Color(uiColor: Ink.paper).ignoresSafeArea())
@@ -119,24 +92,74 @@ struct Notebook: View {
                 .presentationBackground(Color(uiColor: Ink.paper))
                 .preferredColorScheme(colorScheme)
         }
-        .alert(naming?.title ?? "Name", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
+        .alert(naming?.title ?? "Name",
+               isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }),
+               presenting: naming) { target in
             TextField("Name", text: $name).accessibilityIdentifier("nameEntry")
             Button("Cancel", role: .cancel) { naming = nil }
-            Button("Save") { saveName() }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-        .alert("Delete permanently?", isPresented: Binding(get: { confirmingDelete != nil }, set: { if !$0 { confirmingDelete = nil } })) {
+            Button("Save") { saveName(target) }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        } message: { _ in EmptyView() }
+        .alert("Delete permanently?",
+               isPresented: Binding(get: { confirmingDelete != nil }, set: { if !$0 { confirmingDelete = nil } }),
+               presenting: confirmingDelete) { target in
             Button("Cancel", role: .cancel) { confirmingDelete = nil }
             Button("Delete permanently", role: .destructive) {
-                if let id = confirmingDelete?.id { store.change { $0.notes.removeAll { $0.id == id } } }
+                store.change { $0.notes.removeAll { $0.id == target.id && $0.trashed != nil } }
                 confirmingDelete = nil
             }
-        } message: {
-            Text("This deletes “\(confirmingDelete?.title ?? "")” from Trash.")
+        } message: { target in
+            Text("This deletes “\(target.title)” from Trash.")
         }
         .alert("Local notebook", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
             Button("OK", role: .cancel) { store.error = nil }
         } message: { Text(store.error ?? "") }
         .onChange(of: note?.id) { _, _ in dismissUndoNotice() }
+    }
+
+    private var editorPage: some View {
+        VStack(spacing: 0) {
+            navigation
+            if let note {
+                NotebookSurface(note: note, settings: store.data.settings, link: editor,
+                                onChange: { document in
+                                    dismissUndoNotice()
+                                    store.edit(note.id) { $0.document = document }
+                                },
+                                onFormatting: { present(.format) },
+                                onDeletion: { action in showUndoNotice(action) })
+                    .id(note.id)
+            } else {
+                VStack {
+                    Spacer()
+                    Button { store.change { $0.newNote() } } label: {
+                        Label("New note", systemImage: "square.and.pencil")
+                    }
+                    .buttonStyle(.bordered)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    @ViewBuilder private var undoNotice: some View {
+        if let undoDeletion, let notice = undoNoticeID {
+            HStack {
+                Text("Code block deleted").font(.footnote)
+                Spacer()
+                Button("Undo") { dismissUndoNotice(); undoDeletion() }.fontWeight(.semibold)
+                Button(action: dismissUndoNotice) {
+                    Image(systemName: "xmark").frame(width: 44, height: 44)
+                }.accessibilityLabel("Dismiss undo notice")
+            }
+            .padding(.leading, 16)
+            .background(Color(uiColor: Ink.surface))
+            .overlay(alignment: .top) { Rule() }
+            .task(id: notice) {
+                try? await Task.sleep(for: .seconds(6))
+                if !Task.isCancelled && notice == undoNoticeID { dismissUndoNotice() }
+            }
+        }
     }
 
     private var navigation: some View {
@@ -506,9 +529,9 @@ struct Notebook: View {
         naming = target
     }
 
-    private func saveName() {
+    private func saveName(_ naming: Naming) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let naming else { return }
+        guard !trimmed.isEmpty else { return }
         switch naming {
         case .note(let id): store.edit(id) { $0.title = trimmed }
         case .folder(let id):

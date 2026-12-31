@@ -137,4 +137,18 @@ final class NotebookDataTests: XCTestCase {
         XCTAssertEqual(document.matches("cafe").first?.block, document.blocks[1].id)
         XCTAssertEqual(document.markdown, source)
     }
+
+    func testExportedBytesAndBackupFile() throws {
+        let source = "Plain 📝\r\n```text\r\n\twhitespace  \r\n```"
+        var notebook = NotebookData()
+        notebook.newNote(source: source)
+        let markdown = try NotebookExport.write(Data(source.utf8), name: "Kanōn / note", extension: "md")
+        defer { try? FileManager.default.removeItem(at: markdown.deletingLastPathComponent()) }
+        XCTAssertEqual(markdown.lastPathComponent, "Kanon - note.md")
+        XCTAssertEqual(try Data(contentsOf: markdown), Data(source.utf8))
+        let backup = try NotebookExport.write(notebook.encoded(), name: "Backup", extension: "json")
+        defer { try? FileManager.default.removeItem(at: backup.deletingLastPathComponent()) }
+        XCTAssertEqual(try NotebookData.importBackup(from: backup), notebook)
+    }
+
 }

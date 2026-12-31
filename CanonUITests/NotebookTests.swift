@@ -43,7 +43,7 @@ final class NotebookTests: XCTestCase {
         XCTAssertEqual(code.value as? String, "let answer = 42")
         XCTAssertEqual(following.value as? String, "Back to prose.")
         app.buttons["actionsDrawer"].tap()
-        XCTAssertTrue(app.buttons["Export Markdown"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["exportMarkdown"].waitForExistence(timeout: 5))
     }
 
     func testToolbarCreatesEditableCode() {

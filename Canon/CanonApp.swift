@@ -121,19 +121,3 @@ struct ExportBackup: Transferable {
         }
     }
 }
-
-enum NotebookExport {
-    static func write(_ data: Data, name: String, extension fileExtension: String) throws -> URL {
-        let ascii = name.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US"))
-        let safe = ascii.unicodeScalars.map { scalar -> Character in
-            guard scalar.value < 128, CharacterSet.alphanumerics.union(.init(charactersIn: "-_ ")).contains(scalar) else { return "-" }
-            return Character(String(scalar))
-        }
-        let basename = String(safe.prefix(75)).trimmingCharacters(in: .whitespacesAndNewlines)
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let url = folder.appendingPathComponent(basename.isEmpty ? "Note" : basename).appendingPathExtension(fileExtension)
-        try data.write(to: url, options: .atomic)
-        return url
-    }
-}

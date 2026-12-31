@@ -54,7 +54,7 @@ private final class WritingView: UITextView {
     }
 
     override func deleteBackward() {
-        if isCode && text.isEmpty && removeWhenEmpty?() == true { return }
+        if isCode && (text ?? "").isEmpty && removeWhenEmpty?() == true { return }
         super.deleteBackward()
     }
 
@@ -74,6 +74,10 @@ private final class WritingView: UITextView {
         super.layoutSubviews()
         if bounds.width != previousWidth {
             previousWidth = bounds.width
+            if isCode && settings.wrapCode {
+                textContainer.size = CGSize(width: max(1, bounds.width - textContainerInset.left - textContainerInset.right),
+                                            height: CGFloat.greatestFiniteMagnitude)
+            }
             widthChanged?()
         }
     }
@@ -277,6 +281,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         label.contentHorizontalAlignment = .leading
         label.titleLabel?.font = .preferredFont(forTextStyle: .footnote)
         label.titleLabel?.adjustsFontForContentSizeCategory = true
+        label.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         label.accessibilityIdentifier = "codeLanguage"
         label.addAction(UIAction { [weak self] _ in self?.editLanguage(block.id) }, for: .touchUpInside)
 
@@ -855,6 +860,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
     private func duplicateCode(_ id: UUID) {
         editBookmark = bookmark()
         guard let duplicate = note.duplicateCode(id) else { return }
+        if pendingLanguageID == id { pendingLanguageID = nil }
         reconcile()
         save()
         reveal(duplicate)
