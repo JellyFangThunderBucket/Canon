@@ -124,6 +124,7 @@ final class NotebookTests: XCTestCase {
         app.buttons["formatText"].tap()
         XCTAssertTrue(app.buttons["Inline"].waitForExistence(timeout: 8))
         app.buttons["Inline"].tap()
+        record("Formatting submenu")
         app.buttons["Bold"].tap()
         prose.typeText("Draft")
         XCTAssertEqual(prose.value as? String, "Draft")
@@ -165,9 +166,16 @@ final class NotebookTests: XCTestCase {
         let source = app.textViews["markdownSource"]
         XCTAssertTrue(source.waitForExistence(timeout: 5))
         XCTAssertEqual(source.value as? String, "<u>Underlined</u> and **bold**")
+        source.tap()
+        let continueTyping = app.buttons["Continue"]
+        if continueTyping.exists { continueTyping.tap() }
+        source.typeText("\n~~done~~")
+        XCTAssertTrue((source.value as? String)?.contains("~~done~~") == true)
         app.buttons["saveMarkdownSource"].tap()
         XCTAssertTrue(prose.waitForExistence(timeout: 5))
-        XCTAssertEqual(prose.value as? String, "Underlined and bold")
+        let visible = prose.value as? String ?? ""
+        XCTAssertTrue(visible.contains("done"))
+        XCTAssertFalse(visible.contains("~~"))
 
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
@@ -175,6 +183,86 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(app.buttons["Rename note"].waitForExistence(timeout: 5))
         XCTAssertTrue((250...280).contains(app.buttons["Rename note"].frame.width))
         app.buttons["closeDrawer"].tap()
+    }
+
+
+    func testFolderRenamingNoteCreationAndRecovery() {
+        let app = XCUIApplication()
+        app.launchEnvironment["CANON_TEST_NOTE_ID"] = UUID().uuidString
+        app.launchEnvironment["CANON_TEST_LEGACY_MARKDOWN"] = "Existing note"
+        app.launch()
+
+        app.buttons["notebookDrawer"].tap()
+        app.buttons["New folder"].tap()
+        commitName("Drafts", in: app)
+        XCTAssertTrue(app.buttons["Rename folder"].waitForExistence(timeout: 5))
+        app.buttons["Rename folder"].tap()
+        commitName("Projects", replacing: "Drafts", in: app)
+        app.buttons["New note"].tap()
+        XCTAssertTrue(app.textViews["proseEditor"].waitForExistence(timeout: 5))
+        app.buttons["actionsDrawer"].tap()
+        app.buttons["Rename note"].tap()
+        commitName("Release", replacing: "Untitled", in: app)
+        if app.buttons["closeDrawer"].exists { app.buttons["closeDrawer"].tap() }
+        XCTAssertTrue(app.staticTexts["Release"].waitForExistence(timeout: 5))
+
+        app.buttons["actionsDrawer"].tap()
+        let trash = app.buttons["Move to Trash"]
+        if !trash.isHittable { app.swipeUp() }
+        trash.tap()
+        app.buttons["notebookDrawer"].tap()
+        app.buttons["Trash"].tap()
+        app.buttons["restoreNote"].tap()
+        XCTAssertTrue(app.staticTexts["Release"].waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Release"].waitForExistence(timeout: 8))
+    }
+
+
+
+    func testCodeContextualMenuAndDarkAppearance() {
+        let app = XCUIApplication()
+        app.launchEnvironment["CANON_TEST_NOTE_ID"] = UUID().uuidString
+        app.launchEnvironment["CANON_TEST_LEGACY_MARKDOWN"] = "Text\n```text\n  original  \n```"
+        app.launch()
+        let code = app.textViews["codeEditor"]
+        XCTAssertTrue(code.waitForExistence(timeout: 8))
+        app.buttons["codeBlockActions"].tap()
+        let changeLanguage = app.buttons["Change language"]
+        XCTAssertTrue(changeLanguage.waitForExistence(timeout: 5))
+        record("Code contextual menu")
+        changeLanguage.tap()
+        let input = app.alerts.textFields.firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap()
+        if app.buttons["Continue"].exists { app.buttons["Continue"].tap() }
+        input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4) + "swift")
+        app.alerts.buttons["Done"].tap()
+        XCTAssertEqual(app.buttons["codeLanguage"].label, "Swift")
+        XCTAssertEqual(code.value as? String, "  original  ")
+
+        app.buttons["actionsDrawer"].tap()
+        let settings = app.buttons["Settings"]
+        if !settings.isHittable { app.swipeUp() }
+        settings.tap()
+        let dark = app.buttons["Dark"]
+        XCTAssertTrue(dark.waitForExistence(timeout: 5))
+        dark.tap()
+        XCTAssertTrue(dark.isSelected)
+        record("Dark settings")
+        app.buttons["Light"].tap()
+        XCTAssertTrue(app.buttons["Light"].isSelected)
+        app.buttons["closePanel"].tap()
+    }
+    private func commitName(_ value: String, replacing old: String = "", in app: XCUIApplication) {
+        let input = app.alerts.textFields.firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.tap()
+        let quickPath = app.buttons["Continue"]
+        if quickPath.exists { quickPath.tap() }
+        input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count) + value)
+        app.alerts.buttons["Save"].tap()
     }
     private func record(_ name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())

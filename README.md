@@ -14,6 +14,8 @@ Here, we are all authors holding a pen, whether we realize it or not. Every sing
 - Choose text sizes, appearance, and writing behavior in Settings. Export all notes as a JSON backup. Restoring a validated backup adds notes and folders and imports conflicting notes as copies.
 - On the first launch after upgrading, Kanōn imports the prototype’s local note with its exact Markdown content. The app retains its bundle identifier. Install the new IPA through the same SideStore setup used for the prototype.
 
+[Formatting audit](docs/formatting-audit-0.1.2.md)
+
 ## Build and install from Windows
 
 1. Open **Actions → Kanon iOS** and select a successful build.

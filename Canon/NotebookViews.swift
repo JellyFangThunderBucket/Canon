@@ -332,84 +332,89 @@ struct Notebook: View {
     private var actionsDrawer: some View {
         VStack(spacing: 0) {
             drawerHeader("Actions")
-            ScrollView {
-                VStack(spacing: 0) {
-                    if let note {
-                        GroupLabel("Note")
-                        ActionRow("Rename note", "pencil") { editName(.note(note.id), initial: note.title) }
-                        ActionRow("Find in note", "magnifyingglass") { present(.find) }
-                        ActionRow(note.pinned ? "Unpin" : "Pin", note.pinned ? "pin.slash" : "pin") {
-                            store.edit(note.id) { $0.pinned.toggle() }
-                        }
-                        Menu {
-                            Button("No folder", systemImage: note.folderID == nil ? "checkmark" : "doc") { move(to: nil) }
-                            ForEach(store.data.folders) { folder in
-                                Button(folder.name, systemImage: note.folderID == folder.id ? "checkmark" : "folder") {
-                                    move(to: folder.id)
-                                }
-                            }
-                        } label: {
-                            ActionLabel("Move to folder", icon: "folder", trailing: "chevron.right")
-                        }
-                        .buttonStyle(.plain)
-                        ActionRow("Duplicate note", "plus.square.on.square") {
-                            store.change { $0.duplicate(note.id) }
-                            closeDrawer(restore: false)
-                        }
-                        ActionRow("Note information", "info.circle", trailing: "chevron.right") { noteInfoPresented = true }
-                            .popover(isPresented: $noteInfoPresented) {
-                                ScrollView {
-                                    VStack(spacing: 0) {
-                                        InfoRow("Title", note.title)
-                                        InfoRow("Created", note.created.formatted(date: .abbreviated, time: .shortened))
-                                        InfoRow("Modified", note.modified.formatted(date: .abbreviated, time: .shortened))
-                                        InfoRow("Folder", store.data.folders.first { $0.id == note.folderID }?.name ?? "No folder")
-                                        InfoRow("Words", String(note.document.plainText.split(whereSeparator: \.isWhitespace).count))
-                                    }
-                                }
-                                .frame(idealWidth: 260, idealHeight: 225)
-                                .presentationBackground(Color(uiColor: Ink.surface))
-                                .presentationCompactAdaptation(.popover)
-                            }
-
-                        GroupLabel("Content")
-                        ActionRow("Code blocks", "chevron.left.forwardslash.chevron.right") { present(.code) }
-                        ActionRow("Markdown source", "doc.plaintext") { present(.source) }
-                        ActionRow("Copy entire note", "doc.on.doc") {
-                            UIPasteboard.general.string = note.document.markdown
-                            UIAccessibility.post(notification: .announcement, argument: "Note copied")
-                            closeDrawer()
-                        }
-
-                        GroupLabel("Export")
-                        ShareLink(item: ExportMarkdown(text: note.document.markdown, name: note.title),
-                                  preview: SharePreview(note.title + ".md")) {
-                            ActionLabel("Export Markdown", icon: "square.and.arrow.up")
-                        }.buttonStyle(.plain).accessibilityIdentifier("exportMarkdown")
-                        ShareLink(item: ExportPlainText(text: note.document.plainText, name: note.title),
-                                  preview: SharePreview(note.title + ".txt")) {
-                            ActionLabel("Export plain text", icon: "text.alignleft")
-                        }.buttonStyle(.plain)
-                        ShareLink(item: note.document.plainText) { ActionLabel("Share", icon: "square.and.arrow.up") }
-                            .buttonStyle(.plain)
-                    }
-
-                    GroupLabel("Application")
-                    ActionRow("Settings", "gearshape") { present(.settings) }
-                    if let note {
-                        Spacer().frame(height: 8)
-                        ActionRow("Move to Trash", "trash", destructive: true) {
-                            store.change { $0.trash(note.id) }
-                            closeDrawer(restore: false)
-                        }
-                    }
-                }
-                .padding(.bottom, 6)
+            ViewThatFits(in: .vertical) {
+                actionsRows.fixedSize(horizontal: false, vertical: true)
+                ScrollView { actionsRows }
             }
         }
-        .background(Color(uiColor: Ink.surface).ignoresSafeArea(edges: [.top, .bottom, .trailing]))
+        .background(Color(uiColor: Ink.surface).ignoresSafeArea(edges: [.top, .trailing]))
         .overlay(alignment: .leading) { Rule(vertical: true) }
         .accessibilityElement(children: .contain)
+    }
+
+    private var actionsRows: some View {
+        VStack(spacing: 0) {
+            if let note {
+                GroupLabel("Note")
+                ActionRow("Rename note", "pencil") { editName(.note(note.id), initial: note.title) }
+                ActionRow("Find in note", "magnifyingglass") { present(.find) }
+                ActionRow(note.pinned ? "Unpin" : "Pin", note.pinned ? "pin.slash" : "pin") {
+                    store.edit(note.id) { $0.pinned.toggle() }
+                }
+                Menu {
+                    Button("No folder", systemImage: note.folderID == nil ? "checkmark" : "doc") { move(to: nil) }
+                    ForEach(store.data.folders) { folder in
+                        Button(folder.name, systemImage: note.folderID == folder.id ? "checkmark" : "folder") {
+                            move(to: folder.id)
+                        }
+                    }
+                } label: {
+                    ActionLabel("Move to folder", icon: "folder", trailing: "chevron.right")
+                }
+                .buttonStyle(.plain)
+                ActionRow("Duplicate note", "plus.square.on.square") {
+                    store.change { $0.duplicate(note.id) }
+                    closeDrawer(restore: false)
+                }
+                ActionRow("Note information", "info.circle", trailing: "chevron.right") { noteInfoPresented = true }
+                    .popover(isPresented: $noteInfoPresented) {
+                        ScrollView {
+                            VStack(spacing: 0) {
+                                InfoRow("Title", note.title)
+                                InfoRow("Created", note.created.formatted(date: .abbreviated, time: .shortened))
+                                InfoRow("Modified", note.modified.formatted(date: .abbreviated, time: .shortened))
+                                InfoRow("Folder", store.data.folders.first { $0.id == note.folderID }?.name ?? "No folder")
+                                InfoRow("Words", String(note.document.plainText.split(whereSeparator: \.isWhitespace).count))
+                            }
+                        }
+                        .frame(idealWidth: 260, idealHeight: 225)
+                        .presentationBackground(Color(uiColor: Ink.surface))
+                        .presentationCompactAdaptation(.popover)
+                    }
+
+                GroupLabel("Content")
+                ActionRow("Code blocks", "chevron.left.forwardslash.chevron.right") { present(.code) }
+                ActionRow("Markdown source", "doc.plaintext") { present(.source) }
+                ActionRow("Copy entire note", "doc.on.doc") {
+                    UIPasteboard.general.string = note.document.markdown
+                    UIAccessibility.post(notification: .announcement, argument: "Note copied")
+                    closeDrawer()
+                }
+
+                GroupLabel("Export")
+                ShareLink(item: ExportMarkdown(text: note.document.markdown, name: note.title),
+                          preview: SharePreview(note.title + ".md")) {
+                    ActionLabel("Export Markdown", icon: "square.and.arrow.up")
+                }.buttonStyle(.plain).accessibilityIdentifier("exportMarkdown")
+                ShareLink(item: ExportPlainText(text: note.document.plainText, name: note.title),
+                          preview: SharePreview(note.title + ".txt")) {
+                    ActionLabel("Export plain text", icon: "text.alignleft")
+                }.buttonStyle(.plain)
+                ShareLink(item: note.document.plainText) { ActionLabel("Share", icon: "square.and.arrow.up") }
+                    .buttonStyle(.plain)
+            }
+
+            GroupLabel("Application")
+            ActionRow("Settings", "gearshape") { present(.settings) }
+            if let note {
+                Spacer().frame(height: 8)
+                ActionRow("Move to Trash", "trash", destructive: true) {
+                    store.change { $0.trash(note.id) }
+                    closeDrawer(restore: false)
+                }
+            }
+        }
+        .padding(.bottom, 6)
     }
 
     @ViewBuilder private func panelContent(_ item: Panel) -> some View {
@@ -556,15 +561,54 @@ private struct MarkdownSourcePanel: View {
             }
             .padding(.horizontal, 12)
             Rule()
-            TextEditor(text: $draft)
-                .font(.system(.body, design: .monospaced))
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .scrollContentBackground(.hidden)
+            SourceTextView(text: $draft)
                 .padding(10)
-                .accessibilityIdentifier("markdownSource")
         }
         .interactiveDismissDisabled()
+    }
+}
+
+private struct SourceTextView: UIViewRepresentable {
+    @Binding var text: String
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.delegate = context.coordinator
+        view.backgroundColor = .clear
+        view.textColor = Ink.text
+        view.tintColor = Ink.accent
+        view.font = UIFontMetrics(forTextStyle: .body)
+            .scaledFont(for: .monospacedSystemFont(ofSize: 16, weight: .regular))
+        view.adjustsFontForContentSizeCategory = true
+        view.autocorrectionType = .no
+        view.spellCheckingType = .no
+        view.autocapitalizationType = .none
+        view.smartQuotesType = .no
+        view.smartDashesType = .no
+        view.smartInsertDeleteType = .no
+        view.keyboardDismissMode = .interactive
+        view.accessibilityIdentifier = "markdownSource"
+        view.accessibilityLabel = "Markdown source"
+        view.text = text
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {
+        context.coordinator.parent = self
+        if view.markedTextRange == nil, !(view.text ?? "").utf16.elementsEqual(text.utf16) {
+            view.text = text
+        }
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: SourceTextView
+        init(_ parent: SourceTextView) { self.parent = parent }
+
+        func textViewDidChange(_ textView: UITextView) {
+            parent.text = textView.text
+        }
     }
 }
 
