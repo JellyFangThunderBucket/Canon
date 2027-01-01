@@ -383,6 +383,7 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(prose.waitForExistence(timeout: 8))
         app.typeKey("n", modifierFlags: .command)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["formatText"].waitForExistence(timeout: 5))
         let continueTyping = app.buttons["Continue"]
         if continueTyping.exists { continueTyping.tap() }
 
@@ -411,7 +412,8 @@ final class NotebookTests: XCTestCase {
         app.buttons["Markdown source"].tap()
         let source = app.textViews["markdownSource"]
         XCTAssertTrue(source.waitForExistence(timeout: 5))
-        XCTAssertTrue((source.value as? String)?.contains("**Bold**") == true)
+        let markdown = source.value as? String ?? ""
+        XCTAssertTrue(markdown.contains("**Bold**"), "Expected a bold Markdown span, got \(markdown.debugDescription)")
     }
     private func commitName(_ value: String, replacing old: String = "", in app: XCUIApplication) {
         let input = app.textFields["nameEntry"]
