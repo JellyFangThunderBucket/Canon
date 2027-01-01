@@ -51,4 +51,13 @@ final class FormattingRenderingTests: XCTestCase {
         XCTAssertEqual(syntax.string, code)
         XCTAssertNil(syntax.attribute(.underlineStyle, at: 0, effectiveRange: nil))
     }
+
+    func testURLsAndMarkdownLinksAreEditableText() {
+        let source = "https://example.org [link](https://example.org/path)"
+        let rendered = ProseInk.render(ProseMarkup(source), settings: EditorSettings())
+        XCTAssertEqual(rendered.string, source)
+        rendered.enumerateAttribute(.link, in: NSRange(location: 0, length: rendered.length)) { value, _, _ in
+            XCTAssertNil(value)
+        }
+    }
 }

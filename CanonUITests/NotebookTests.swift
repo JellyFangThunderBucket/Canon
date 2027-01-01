@@ -94,7 +94,10 @@ final class NotebookTests: XCTestCase {
         record("Notebook drawer")
         app.buttons["All notes"].tap()
         XCTAssertTrue(app.buttons["noteRow-Untitled"].waitForExistence(timeout: 5))
-        app.buttons["notebookBack"].tap()
+        XCTAssertTrue(app.buttons["libraryNewNote"].exists)
+        record("Note library")
+        app.buttons["returnToEditor"].tap()
+        app.buttons["notebookDrawer"].tap()
         app.buttons["Search"].tap()
         let search = app.textFields["searchNotes"]
         search.tap()
@@ -179,6 +182,8 @@ final class NotebookTests: XCTestCase {
         app.buttons["Markdown source"].tap()
         let source = app.textViews["markdownSource"]
         XCTAssertTrue(source.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(source.frame.height, app.frame.height / 2)
+        record("Full screen Markdown source")
         XCTAssertEqual(source.value as? String, "<u>Underlined</u> and **bold**")
         source.tap()
         let continueTyping = app.buttons["Continue"]
@@ -268,6 +273,7 @@ final class NotebookTests: XCTestCase {
         let settings = app.buttons["Settings"]
         if !settings.isHittable { app.swipeUp() }
         settings.tap()
+        XCTAssertFalse(app.buttons["closeDrawer"].exists)
         let dark = app.buttons["Dark"]
         XCTAssertTrue(dark.waitForExistence(timeout: 5))
         dark.tap()
@@ -276,6 +282,139 @@ final class NotebookTests: XCTestCase {
         app.buttons["Light"].tap()
         XCTAssertTrue(app.buttons["Light"].isSelected)
         app.buttons["closePanel"].tap()
+    }
+
+    func testConsecutiveDeletesAndEmptyTrashConfirmation() {
+        let app = XCUIApplication()
+        app.launchEnvironment["CANON_TEST_NOTE_ID"] = UUID().uuidString
+        app.launchEnvironment["CANON_TEST_LEGACY_MARKDOWN"] = "Keep this note"
+        app.launch()
+        for _ in 0..<4 {
+            app.buttons["noteLibrary"].tap()
+            app.buttons["libraryNewNote"].tap()
+            app.buttons["actionsDrawer"].tap()
+            let trash = app.buttons["Move to Trash"]
+            if !trash.isHittable { app.swipeUp() }
+            trash.tap()
+        }
+
+        app.buttons["notebookDrawer"].tap()
+        app.buttons["Trash"].tap()
+        let delete = app.buttons.matching(identifier: "deleteTrashedNote")
+        XCTAssertTrue(delete.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(delete.count, 4)
+        record("Trash library")
+        let confirm = app.buttons["confirmTrashDeletion"]
+        for remaining in [3, 2] {
+            delete.firstMatch.tap()
+            XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+            confirm.tap()
+            XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
+            XCTAssertEqual(delete.count, remaining)
+        }
+        app.buttons["Empty Trash"].tap()
+        app.buttons["cancelTrashDeletion"].tap()
+        XCTAssertEqual(delete.count, 2)
+        app.buttons["Empty Trash"].tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+        XCTAssertTrue(app.staticTexts["Trash is empty."].waitForExistence(timeout: 5))
+        app.buttons["returnToEditor"].tap()
+        XCTAssertEqual(app.textViews["proseEditor"].value as? String, "Keep this note")
+    }
+
+    func testCodeWrapPersistsWhenReopeningAndRelaunching() {
+        let app = XCUIApplication()
+        app.launchEnvironment["CANON_TEST_NOTE_ID"] = UUID().uuidString
+        let value = String(repeating: "abcdefghij", count: 16)
+        app.launchEnvironment["CANON_TEST_LEGACY_MARKDOWN"] = "```text\n\(value)\n```"
+        app.launch()
+        let code = app.textViews["codeEditor"]
+        XCTAssertTrue(code.waitForExistence(timeout: 8))
+        let unwrappedHeight = code.frame.height
+        app.buttons["actionsDrawer"].tap()
+        let settings = app.buttons["Settings"]
+        if !settings.isHittable { app.swipeUp() }
+        settings.tap()
+        app.switches["Wrap long code lines"].tap()
+        app.buttons["closePanel"].tap()
+        XCTAssertGreaterThan(code.frame.height, unwrappedHeight + 16)
+
+        app.buttons["noteLibrary"].tap()
+        app.buttons["noteRow-Untitled"].tap()
+        XCTAssertGreaterThan(code.frame.height, unwrappedHeight + 16)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(code.waitForExistence(timeout: 8))
+        XCTAssertGreaterThan(code.frame.height, unwrappedHeight + 16)
+        XCTAssertEqual(code.value as? String, value)
+    }
+
+    func testCommandMenuAppliesAndCancelsWithoutReplacingKeyboard() {
+        let app = XCUIApplication()
+        app.launchEnvironment["CANON_TEST_NOTE_ID"] = UUID().uuidString
+        app.launch()
+        let prose = app.textViews["proseEditor"]
+        XCTAssertTrue(prose.waitForExistence(timeout: 8))
+        if !app.keyboards.firstMatch.exists { prose.tap() }
+        let continueTyping = app.buttons["Continue"]
+        if continueTyping.exists { continueTyping.tap() }
+        let commands = app.buttons["editorCommands"]
+        commands.tap()
+        XCTAssertTrue(app.buttons["Underline"].waitForExistence(timeout: 5))
+        record("Keyboard command menu")
+        app.buttons["Underline"].tap()
+        prose.typeText("Kept")
+        XCTAssertEqual(prose.value as? String, "Kept")
+        XCTAssertFalse(app.buttons["Underline"].exists)
+        commands.tap()
+        let cancel = app.buttons["Cancel"]
+        if !cancel.isHittable { app.scrollViews["paperMenu"].swipeUp() }
+        cancel.tap()
+        XCTAssertFalse(cancel.exists)
+        app.buttons["actionsDrawer"].tap()
+        app.buttons["Markdown source"].tap()
+        XCTAssertEqual(app.textViews["markdownSource"].value as? String, "<u>Kept</u>")
+    }
+
+    func testPhysicalKeyEventsRunNativeShortcuts() {
+        let app = XCUIApplication()
+        app.launchEnvironment["CANON_TEST_NOTE_ID"] = UUID().uuidString
+        app.launchEnvironment["CANON_TEST_LEGACY_MARKDOWN"] = "Original note"
+        app.launch()
+
+        let prose = app.textViews["proseEditor"].firstMatch
+        XCTAssertTrue(prose.waitForExistence(timeout: 8))
+        app.typeKey("n", modifierFlags: .command)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6))
+        let continueTyping = app.buttons["Continue"]
+        if continueTyping.exists { continueTyping.tap() }
+
+        prose.typeText("Draft")
+        app.typeKey("z", modifierFlags: .command)
+        XCTAssertNotEqual(prose.value as? String, "Draft")
+        app.typeKey("z", modifierFlags: [.command, .shift])
+        XCTAssertEqual(prose.value as? String, "Draft")
+
+        app.typeKey("k", modifierFlags: .command)
+        XCTAssertTrue(app.textViews["codeEditor"].waitForExistence(timeout: 5))
+        app.typeKey("k", modifierFlags: .command)
+        XCTAssertTrue(app.buttons["insertCodeBlock"].waitForExistence(timeout: 5))
+
+        app.typeKey("f", modifierFlags: .command)
+        XCTAssertTrue(app.textFields["findInNote"].waitForExistence(timeout: 5))
+        app.buttons["closeDrawer"].tap()
+
+        app.typeKey("d", modifierFlags: .command)
+        XCTAssertTrue(app.staticTexts["Untitled copy"].waitForExistence(timeout: 5))
+        app.typeKey(",", modifierFlags: .command)
+        XCTAssertTrue(app.buttons["closePanel"].waitForExistence(timeout: 5))
+        app.buttons["closePanel"].tap()
+        app.buttons["actionsDrawer"].tap()
+        app.buttons["Markdown source"].tap()
+        let source = app.textViews["markdownSource"]
+        XCTAssertTrue(source.waitForExistence(timeout: 5))
+        XCTAssertEqual(source.value as? String, "Draft\n```\n```\n")
     }
     private func commitName(_ value: String, replacing old: String = "", in app: XCUIApplication) {
         let input = app.textFields["nameEntry"]

@@ -4,9 +4,10 @@ import UIKit
 final class PaperMenu: UIView {
     struct Item {
         let title: String
-        var symbol: String? = nil
+        var shortcut: String? = nil
         var accessory: String? = nil
         var destructive = false
+        var enabled = true
         var action: () -> Void
     }
 
@@ -26,8 +27,7 @@ final class PaperMenu: UIView {
         addSubview(backdrop)
 
         canvas.backgroundColor = Ink.surface
-        canvas.layer.cornerRadius = 5
-        canvas.layer.cornerCurve = .continuous
+        canvas.layer.cornerRadius = 3
         canvas.layer.borderWidth = 1 / UIScreen.main.scale
         canvas.clipsToBounds = true
         canvas.alwaysBounceVertical = false
@@ -63,6 +63,8 @@ final class PaperMenu: UIView {
         for (index, item) in items.enumerated() {
             let row = UIButton(type: .custom)
             row.accessibilityLabel = item.title
+            row.accessibilityHint = item.shortcut
+            row.isEnabled = item.enabled
             row.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
             row.addAction(UIAction { _ in item.action() }, for: .touchUpInside)
             let content = UIStackView()
@@ -71,21 +73,25 @@ final class PaperMenu: UIView {
             content.spacing = 8
             content.isUserInteractionEnabled = false
 
-            if let symbol = item.symbol {
-                let icon = UIImageView(image: UIImage(systemName: symbol))
-                icon.tintColor = item.destructive ? .systemRed : Ink.accent
-                icon.contentMode = .scaleAspectFit
-                icon.widthAnchor.constraint(equalToConstant: 19).isActive = true
-                icon.heightAnchor.constraint(equalToConstant: 19).isActive = true
-                content.addArrangedSubview(icon)
-            }
             let title = UILabel()
             title.text = item.title
-            title.font = .preferredFont(forTextStyle: .subheadline)
+            title.font = Ink.menuFont(compatibleWith: traitCollection)
             title.adjustsFontForContentSizeCategory = true
-            title.textColor = item.destructive ? .systemRed : Ink.text
-            title.numberOfLines = 0
+            title.textColor = item.destructive ? Ink.destructive : Ink.text
+            title.alpha = item.enabled ? 1 : 0.45
+            title.adjustsFontSizeToFitWidth = true
+            title.minimumScaleFactor = 0.5
             content.addArrangedSubview(title)
+            if let shortcut = item.shortcut {
+                let keys = UILabel()
+                keys.text = shortcut
+                keys.font = Ink.mono(size: 13)
+                keys.textColor = Ink.markup
+                keys.textAlignment = .right
+                keys.setContentHuggingPriority(.required, for: .horizontal)
+                keys.setContentCompressionResistancePriority(.required, for: .horizontal)
+                content.addArrangedSubview(keys)
+            }
             if let accessory = item.accessory {
                 let icon = UIImageView(image: UIImage(systemName: accessory))
                 icon.tintColor = Ink.markup
@@ -122,11 +128,11 @@ final class PaperMenu: UIView {
         guard visible.width > 0, visible.height > 0 else { return }
         backdrop.frame = bounds
         canvas.layer.borderColor = Ink.border.resolvedColor(with: traitCollection).cgColor
-        let font = UIFont.preferredFont(forTextStyle: .subheadline)
+        let font = Ink.menuFont(compatibleWith: traitCollection)
         let idealWidth = items.map { item in
-            let iconSpace: CGFloat = item.symbol == nil ? 0 : 27
             let arrowSpace: CGFloat = item.accessory == nil ? 0 : 20
-            return (item.title as NSString).size(withAttributes: [.font: font]).width + iconSpace + arrowSpace + 26
+            let shortcutSpace = item.shortcut.map { ($0 as NSString).size(withAttributes: [.font: Ink.mono(size: 13)]).width + 16 } ?? 0
+            return (item.title as NSString).size(withAttributes: [.font: font]).width + shortcutSpace + arrowSpace + 26
         }.max() ?? 168
         let width = min(visible.width, max(168, ceil(idealWidth)))
         if canvas.bounds.width != width {
@@ -141,9 +147,10 @@ final class PaperMenu: UIView {
         let above = max(0, top - visible.minY - 6)
         let below = max(0, visible.maxY - bottom - 6)
         let placeBelow = below >= naturalHeight || below >= above
-        let height = min(max(44, naturalHeight), max(44, placeBelow ? below : above), visible.height)
+        let height = min(max(44, naturalHeight), visible.height)
         let x = min(max(visible.minX, anchor.midX - width / 2), visible.maxX - width)
         let y = min(max(visible.minY, placeBelow ? bottom + 6 : top - 6 - height), visible.maxY - height)
         canvas.frame = CGRect(x: x, y: y, width: width, height: height)
+        canvas.isScrollEnabled = naturalHeight > height + 0.5
     }
 }

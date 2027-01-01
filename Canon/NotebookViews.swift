@@ -4,9 +4,35 @@ import UIKit
 @MainActor
 struct Notebook: View {
     private enum Drawer { case left, right }
+    private enum Page: Equatable { case library(NoteFilter), settings, source }
     private enum Submenu: Hashable {
         case notes(NoteFilter), name(Naming)
-        case code, source, find, settings, move, info
+        case code, find, move, info
+    }
+
+    private enum TrashConfirmation {
+        case note(SavedNote), empty
+
+        var title: String {
+            switch self {
+            case .note: "Delete permanently?"
+            case .empty: "Empty Trash?"
+            }
+        }
+
+        var message: String {
+            switch self {
+            case .note(let note): "Delete “\(note.title)” from Trash?"
+            case .empty: "Permanently delete all notes in Trash?"
+            }
+        }
+
+        var action: String {
+            switch self {
+            case .note: "Delete permanently"
+            case .empty: "Empty Trash"
+            }
+        }
     }
 
     private struct MenuAnchors: PreferenceKey {
@@ -30,13 +56,16 @@ struct Notebook: View {
     @StateObject private var editor = EditorLink()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .subheadline) private var preferredDrawerWidth: CGFloat = 264
+    @State private var page: Page?
+    @State private var previousPage: Page?
     @State private var drawer: Drawer?
     @State private var submenu: Submenu?
     @State private var submenuAnchor: Submenu?
     @State private var previousSubmenu: Submenu?
     @State private var search = ""
     @State private var name = ""
-    @State private var confirmingDelete: SavedNote?
+    @State private var confirmingDelete: TrashConfirmation?
+    @State private var libraryNaming: Naming?
     @State private var undoDeletion: (() -> Void)?
     @State private var undoNoticeID: UUID?
 
@@ -53,33 +82,34 @@ struct Notebook: View {
         GeometryReader { geometry in
             ZStack(alignment: .topLeading) {
                 editorPage
-                    .accessibilityHidden(drawer != nil)
-                    .allowsHitTesting(drawer == nil)
+                    .opacity(page == nil ? 1 : 0)
+                    .accessibilityHidden(drawer != nil || page != nil)
+                    .allowsHitTesting(drawer == nil && page == nil)
                     .ignoresSafeArea(.keyboard, edges: .bottom)
+
+                if let page {
+                    pageContent(page)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .background(Color(uiColor: Ink.paper))
+                        .accessibilityHidden(drawer != nil || confirmingDelete != nil)
+                        .allowsHitTesting(drawer == nil && confirmingDelete == nil)
+                }
 
                 if let drawer {
                     menuLayer(drawer, in: geometry.size)
                 }
+                if let confirmingDelete {
+                    trashConfirmation(confirmingDelete)
+                }
             }
             .overlay(alignment: .bottom) {
-                if drawer == nil { undoNotice }
+                if drawer == nil && page == nil { undoNotice }
             }
         }
         .background(Color(uiColor: Ink.paper).ignoresSafeArea())
         .foregroundStyle(Color(uiColor: Ink.text))
         .tint(Color(uiColor: Ink.accent))
         .preferredColorScheme(colorScheme)
-        .alert("Delete permanently?",
-               isPresented: Binding(get: { confirmingDelete != nil }, set: { if !$0 { confirmingDelete = nil } }),
-               presenting: confirmingDelete) { target in
-            Button("Cancel", role: .cancel) { confirmingDelete = nil }
-            Button("Delete permanently", role: .destructive) {
-                store.change { $0.notes.removeAll { $0.id == target.id && $0.trashed != nil } }
-                confirmingDelete = nil
-            }
-        } message: { target in
-            Text("This deletes “\(target.title)” from Trash.")
-        }
         .alert("Local notebook", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
             Button("OK", role: .cancel) { store.error = nil }
         } message: { Text(store.error ?? "") }
@@ -90,20 +120,19 @@ struct Notebook: View {
         VStack(spacing: 0) {
             navigation
             if let note {
-                NotebookSurface(note: note, settings: store.data.settings, isDrawerVisible: drawer != nil, link: editor,
+                NotebookSurface(note: note, settings: store.data.settings, isDrawerVisible: drawer != nil,
+                                isEditorVisible: page == nil, link: editor,
                                 onChange: { document in
                                     dismissUndoNotice()
                                     store.edit(note.id) { $0.document = document }
                                 },
-                                onDeletion: { action in showUndoNotice(action) })
+                                onDeletion: { action in showUndoNotice(action) }, onCommand: runCommand)
                     .id(note.id)
             } else {
                 VStack {
                     Spacer()
-                    Button { store.change { $0.newNote() } } label: {
-                        Label("New note", systemImage: "square.and.pencil")
-                    }
-                    .buttonStyle(.bordered)
+                    Button("New note") { newNote() }.buttonStyle(RectangularButton())
+                        .keyboardShortcut("n", modifiers: .command)
                     Spacer()
                 }
                 .frame(maxWidth: .infinity)
@@ -132,16 +161,19 @@ struct Notebook: View {
     }
 
     private var navigation: some View {
-        HStack(spacing: 0) {
-            iconButton("Notebook", icon: "sidebar.left", id: "notebookDrawer") { openDrawer(.left) }
-            Spacer(minLength: 6)
+        ZStack {
             Text(note?.title == "Untitled" || note == nil ? "kanōn." : note?.title ?? "kanōn.")
-                .font(.system(.headline, design: .serif, weight: .semibold))
+                .font(.custom("Baskerville-SemiBold", size: 21, relativeTo: .headline))
                 .lineLimit(1)
+                .padding(.horizontal, 96)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("currentNoteTitle")
-            Spacer(minLength: 6)
-            iconButton("Actions", icon: "ellipsis", id: "actionsDrawer") { openDrawer(.right) }
+            HStack(spacing: 0) {
+                iconButton("Notebook", icon: "sidebar.left", id: "notebookDrawer") { openDrawer(.left) }
+                iconButton("Note library", icon: "list.bullet", id: "noteLibrary") { showPage(.library(.all)) }
+                Spacer(minLength: 0)
+                iconButton("Actions", icon: "ellipsis", id: "actionsDrawer") { openDrawer(.right) }
+            }
         }
         .padding(.horizontal, 8)
         .overlay(alignment: .bottom) { Rule() }
@@ -154,9 +186,110 @@ struct Notebook: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(Color(uiColor: Ink.accent))
+        .foregroundStyle(Color(uiColor: Ink.text))
         .accessibilityLabel(name)
         .accessibilityIdentifier(id)
+    }
+
+    @ViewBuilder private func pageContent(_ page: Page) -> some View {
+        switch page {
+        case .library(let filter): libraryPage(filter)
+        case .settings: NotebookSettings(store: store, close: dismissPage)
+        case .source:
+            MarkdownSourcePanel(source: note?.document.markdown ?? "") { draft in
+                if let draft { editor.controller?.replaceSource(draft) }
+                dismissPage()
+            }
+        }
+    }
+
+    private func libraryPage(_ filter: NoteFilter) -> some View {
+        let items = store.data.matching(filter)
+        return VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                iconButton("Notebook", icon: "sidebar.left", id: "libraryNotebook") { openDrawer(.left) }
+                Text(filter == .all ? "Note library" : filterTitle(filter))
+                    .font(.custom("Baskerville-SemiBold", size: 24, relativeTo: .title2))
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 4)
+                Button("Editor") { showEditor() }
+                    .buttonStyle(RectangularButton())
+                    .disabled(note == nil)
+                    .accessibilityIdentifier("returnToEditor")
+                iconButton("Settings", icon: "gearshape", id: "librarySettings") { showPage(.settings) }
+            }
+            .padding(.horizontal, 8)
+            .overlay(alignment: .bottom) { Rule() }
+
+            if filter == .trash {
+                ActionRow("Empty Trash", destructive: true) {
+                    confirmingDelete = .empty
+                }
+                .disabled(items.isEmpty)
+            } else {
+                ActionRow("New note", shortcut: NotebookCommand.newNote.shortcut) { newNote() }
+                    .keyboardShortcut("n", modifiers: .command)
+                    .accessibilityIdentifier("libraryNewNote")
+            }
+
+            if let libraryNaming { nameEditor(libraryNaming, close: { self.libraryNaming = nil }) }
+            if items.isEmpty {
+                Text(filter == .trash ? "Trash is empty." : "No notes")
+                    .font(.subheadline).foregroundStyle(Color(uiColor: Ink.markup))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+            }
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(items) { item in
+                        if filter == .trash { trashRow(item) }
+                        else { noteRow(item) }
+                    }
+                }
+            }
+            .accessibilityIdentifier("noteLibraryList")
+            .scrollDismissesKeyboard(.interactively)
+        }
+    }
+
+    private func trashConfirmation(_ request: TrashConfirmation) -> some View {
+        ZStack {
+            Color.black.opacity(0.24).ignoresSafeArea().accessibilityHidden(true)
+                .onTapGesture { confirmingDelete = nil }
+            menuCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(request.title).font(.custom("Baskerville-SemiBold", size: 22, relativeTo: .title2))
+                        .accessibilityAddTraits(.isHeader)
+                    Text(request.message).font(.subheadline)
+                        .foregroundStyle(Color(uiColor: Ink.markup))
+                    HStack(spacing: 4) {
+                        Spacer(minLength: 0)
+                        Button("Cancel") { confirmingDelete = nil }
+                            .accessibilityIdentifier("cancelTrashDeletion")
+                        Button(request.action, role: .destructive) { deleteConfirmed(request) }
+                            .accessibilityIdentifier("confirmTrashDeletion")
+                    }
+                    .buttonStyle(RectangularButton())
+                }
+                .padding(16)
+            }
+            .frame(maxWidth: 340)
+            .padding(.horizontal, 16)
+            .accessibilityElement(children: .contain)
+        }
+    }
+
+    private func deleteConfirmed(_ request: TrashConfirmation) {
+        confirmingDelete = nil
+        switch request {
+        case .note(let target):
+            store.change { $0.permanentlyDelete(target.id) }
+            editor.positions.removeValue(forKey: target.id)
+        case .empty:
+            for item in store.data.matching(.trash) { editor.positions.removeValue(forKey: item.id) }
+            store.change { $0.emptyTrash() }
+        }
     }
 
     private func menuLayer(_ side: Drawer, in size: CGSize) -> some View {
@@ -174,7 +307,7 @@ struct Notebook: View {
                     iconButton("Notebook", icon: "sidebar.left", id: "switchToNotebook") { openDrawer(.left) }
                 }
                 Spacer()
-                if side == .left {
+                if side == .left && page == nil {
                     iconButton("Actions", icon: "ellipsis", id: "switchToActions") { openDrawer(.right) }
                 }
             }
@@ -200,7 +333,7 @@ struct Notebook: View {
                     let fitsBeside = beside >= inset && beside + childWidth <= size.width - inset
                     let x = max(inset, min(fitsBeside ? beside : shifted, size.width - childWidth - inset))
                     let room = max(1, size.height - top - inset)
-                    let y = min(max(top, row.midY), size.height - inset - min(240, room))
+                    let y = min(max(top, row.midY), size.height - inset - min(submenuHeight(submenu), room))
 
                     menuCard {
                         submenuContent(submenu)
@@ -216,12 +349,11 @@ struct Notebook: View {
     }
 
     private func menuCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 8)
+        let shape = RoundedRectangle(cornerRadius: 3)
         return content()
             .background(Color(uiColor: Ink.surface))
             .clipShape(shape)
             .overlay { shape.strokeBorder(Color(uiColor: Ink.border)).allowsHitTesting(false) }
-            .shadow(color: .black.opacity(0.12), radius: 9, x: 0, y: 4)
     }
 
     private func rootMenu(_ side: Drawer) -> some View {
@@ -236,10 +368,7 @@ struct Notebook: View {
     }
 
     private func menuRows<Rows: View>(@ViewBuilder rows: () -> Rows) -> some View {
-        ViewThatFits(in: .vertical) {
-            rows().fixedSize(horizontal: false, vertical: true)
-            ScrollView { rows() }.scrollDismissesKeyboard(.interactively)
-        }
+        FittingMenuRows(rows: rows)
     }
 
     private func menuHeader(_ title: String, back: Bool = false, close: @escaping () -> Void) -> some View {
@@ -247,7 +376,8 @@ struct Notebook: View {
             if back {
                 iconButton("Back", icon: "chevron.left", id: "notebookBack", perform: close)
             }
-            Text(title).font(.headline).lineLimit(1)
+            Text(title).font(.custom("GillSans-SemiBold", size: 17, relativeTo: .headline))
+                .lineLimit(1).minimumScaleFactor(0.55)
                 .padding(.leading, back ? 0 : 12)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
@@ -259,8 +389,10 @@ struct Notebook: View {
         .overlay(alignment: .bottom) { Rule() }
     }
 
-    private func menuLink(_ title: String, _ icon: String, to item: Submenu, action: (() -> Void)? = nil) -> some View {
-        ActionRow(title, icon, trailing: drawer == .right ? "chevron.left" : "chevron.right") {
+    private func menuLink(_ title: String, to item: Submenu, shortcut: String? = nil, codeMark: Bool = false,
+                          action: (() -> Void)? = nil) -> some View {
+        ActionRow(title, shortcut: shortcut, trailing: drawer == .right ? "chevron.left" : "chevron.right",
+                  codeMark: codeMark) {
             if let action { action() } else { openSubmenu(item) }
         }
         .background(submenuAnchor == item ? Color(uiColor: Ink.accent).opacity(0.08) : .clear)
@@ -269,18 +401,18 @@ struct Notebook: View {
 
     private var notebookRows: some View {
         VStack(spacing: 0) {
-            ActionRow("New note", "square.and.pencil") { newNote() }
-            menuLink("Search", "magnifyingglass", to: .notes(.search))
-            menuLink("All notes", "doc.on.doc", to: .notes(.all))
-            menuLink("Recent notes", "clock", to: .notes(.recent))
-            menuLink("Pinned notes", "pin", to: .notes(.pinned))
-            menuLink("Trash", "trash", to: .notes(.trash))
+            ActionRow("New note", shortcut: page == nil && note != nil ? NotebookCommand.newNote.shortcut : nil) { newNote() }
+            menuLink("Search", to: .notes(.search))
+            ActionRow("All notes") { showPage(.library(.all)) }
+            menuLink("Recent notes", to: .notes(.recent))
+            menuLink("Pinned notes", to: .notes(.pinned))
+            ActionRow("Trash") { showPage(.library(.trash)) }
             GroupLabel("Folders")
-            menuLink("New folder", "folder.badge.plus", to: .name(.folder(nil))) {
+            menuLink("New folder", to: .name(.folder(nil))) {
                 editName(.folder(nil), initial: "", fromRoot: true)
             }
             ForEach(store.data.folders.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) { folder in
-                menuLink(folder.name, "folder", to: .notes(.folder(folder.id)))
+                menuLink(folder.name, to: .notes(.folder(folder.id)))
             }
         }
         .padding(.bottom, 6)
@@ -299,9 +431,9 @@ struct Notebook: View {
             menuRows {
                 VStack(spacing: 0) {
                     if case .folder(let id) = filter, let folder = store.data.folders.first(where: { $0.id == id }) {
-                        ActionRow("New note", "square.and.pencil") { newNote(in: id) }
+                        ActionRow("New note") { newNote(in: id) }
                             .accessibilityLabel("New note in folder")
-                        ActionRow("Rename folder", "pencil") { editName(.folder(id), initial: folder.name) }
+                        ActionRow("Rename folder") { editName(.folder(id), initial: folder.name) }
                         GroupLabel("Notes")
                     }
                     let notes = store.data.matching(filter, query: search)
@@ -312,10 +444,7 @@ struct Notebook: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(12)
                     }
-                    ForEach(notes) { item in
-                        if filter == .trash { trashRow(item) }
-                        else { noteRow(item) }
-                    }
+                    ForEach(notes) { item in noteRow(item) }
                 }
             }
         }
@@ -323,8 +452,11 @@ struct Notebook: View {
 
     private func noteRow(_ item: SavedNote) -> some View {
         Button {
+            let changingNote = note?.id != item.id
+            if changingNote { rememberEditor() }
             store.change { $0.open(item.id) }
-            closeDrawer(restore: editor.suspended?.note == item.id)
+            if page != nil { showEditor(restorePosition: !changingNote) }
+            else { closeDrawer(restore: !changingNote) }
         } label: { noteSummary(item, selected: item.id == note?.id) }
         .buttonStyle(.plain)
         .accessibilityIdentifier("noteRow-\(item.title)")
@@ -335,6 +467,7 @@ struct Notebook: View {
             }
             Button("Rename note", systemImage: "pencil") { editName(.note(item.id), initial: item.title) }
             Button("Move to Trash", systemImage: "trash", role: .destructive) {
+                if item.id == note?.id { rememberEditor() }
                 store.change { $0.trash(item.id) }
             }
         }
@@ -346,13 +479,15 @@ struct Notebook: View {
             HStack(spacing: 16) {
                 Button("Restore") {
                     store.change { $0.restore(item.id) }
-                    closeDrawer(restore: false)
+                    showEditor(restorePosition: false)
                 }
                 .accessibilityIdentifier("restoreNote")
-                Button("Delete permanently", role: .destructive) { confirmingDelete = item }
+                Button("Delete permanently", role: .destructive) {
+                    confirmingDelete = .note(item)
+                }
+                .accessibilityIdentifier("deleteTrashedNote")
             }
-            .font(.footnote.weight(.medium))
-            .buttonStyle(.borderless)
+            .buttonStyle(RectangularButton())
             .padding(.horizontal, 16)
             .padding(.bottom, 10)
         }
@@ -362,11 +497,12 @@ struct Notebook: View {
     private func noteSummary(_ item: SavedNote, selected: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(item.title).font(.body.weight(.medium)).lineLimit(1)
+                Text(item.title).font(.custom("Baskerville-SemiBold", size: 20, relativeTo: .body)).lineLimit(1)
                 if item.pinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(Color(uiColor: Ink.accent)) }
                 Spacer(minLength: 8)
                 Text(item.modified, format: .dateTime.month(.abbreviated).day())
-                    .font(.caption).foregroundStyle(Color(uiColor: Ink.markup))
+                    .font(.custom("Menlo-Regular", size: 12, relativeTo: .caption))
+                    .fixedSize().foregroundStyle(Color(uiColor: Ink.markup))
             }
             if !item.preview.isEmpty {
                 Text(item.preview).font(.footnote).lineLimit(2).foregroundStyle(Color(uiColor: Ink.markup))
@@ -383,24 +519,21 @@ struct Notebook: View {
         VStack(spacing: 0) {
             if let note {
                 GroupLabel("Note")
-                menuLink("Rename note", "pencil", to: .name(.note(note.id))) {
+                menuLink("Rename note", to: .name(.note(note.id))) {
                     editName(.note(note.id), initial: note.title, fromRoot: true)
                 }
-                menuLink("Find in note", "magnifyingglass", to: .find)
-                ActionRow(note.pinned ? "Unpin" : "Pin", note.pinned ? "pin.slash" : "pin") {
+                menuLink("Find in note", to: .find, shortcut: NotebookCommand.find.shortcut)
+                ActionRow(note.pinned ? "Unpin" : "Pin") {
                     store.edit(note.id) { $0.pinned.toggle() }
                 }
-                menuLink("Move to folder", "folder", to: .move)
-                ActionRow("Duplicate note", "plus.square.on.square") {
-                    store.change { $0.duplicate(note.id) }
-                    closeDrawer(restore: false)
-                }
-                menuLink("Note information", "info.circle", to: .info)
+                menuLink("Move to folder", to: .move)
+                ActionRow("Duplicate note", shortcut: NotebookCommand.duplicate.shortcut) { duplicateNote() }
+                menuLink("Note information", to: .info)
 
                 GroupLabel("Content")
-                menuLink("Code blocks", "chevron.left.forwardslash.chevron.right", to: .code)
-                menuLink("Markdown source", "doc.plaintext", to: .source)
-                ActionRow("Copy entire note", "doc.on.doc") {
+                menuLink("Code blocks", to: .code, codeMark: true)
+                ActionRow("Markdown source") { showPage(.source) }
+                ActionRow("Copy entire note") {
                     UIPasteboard.general.string = note.document.markdown
                     UIAccessibility.post(notification: .announcement, argument: "Note copied")
                     closeDrawer()
@@ -409,21 +542,22 @@ struct Notebook: View {
                 GroupLabel("Export")
                 ShareLink(item: ExportMarkdown(text: note.document.markdown, name: note.title),
                           preview: SharePreview(note.title + ".md")) {
-                    ActionLabel("Export Markdown", icon: "square.and.arrow.up")
+                    ActionLabel("Export Markdown")
                 }.buttonStyle(.plain).accessibilityIdentifier("exportMarkdown")
                 ShareLink(item: ExportPlainText(text: note.document.plainText, name: note.title),
                           preview: SharePreview(note.title + ".txt")) {
-                    ActionLabel("Export plain text", icon: "text.alignleft")
+                    ActionLabel("Export plain text")
                 }.buttonStyle(.plain)
-                ShareLink(item: note.document.plainText) { ActionLabel("Share", icon: "square.and.arrow.up") }
+                ShareLink(item: note.document.plainText) { ActionLabel("Share") }
                     .buttonStyle(.plain)
             }
 
             GroupLabel("Application")
-            menuLink("Settings", "gearshape", to: .settings)
+            ActionRow("Settings", shortcut: note == nil ? nil : NotebookCommand.settings.shortcut) { showPage(.settings) }
             if let note {
                 Spacer().frame(height: 8)
-                ActionRow("Move to Trash", "trash", destructive: true) {
+                ActionRow("Move to Trash", destructive: true) {
+                    rememberEditor()
                     store.change { $0.trash(note.id) }
                     closeDrawer(restore: false)
                 }
@@ -437,25 +571,15 @@ struct Notebook: View {
         case .notes(let filter):
             notesMenu(filter)
         case .name(let naming):
-            VStack(spacing: 0) {
-                menuHeader(naming.title, back: true, close: dismissSubmenu)
-                TextField("Name", text: $name)
-                    .accessibilityIdentifier("nameEntry")
-                    .textFieldStyle(.roundedBorder)
-                    .padding(12)
-                    .onSubmit { saveName(naming) }
-                Button("Save") { saveName(naming) }
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
+            nameEditor(naming, close: dismissSubmenu)
         case .move:
             VStack(spacing: 0) {
                 menuHeader("Move to folder", back: true, close: dismissSubmenu)
                 menuRows {
                     VStack(spacing: 0) {
-                        ActionRow("No folder", "doc", trailing: note?.folderID == nil ? "checkmark" : nil) { move(to: nil) }
+                        ActionRow("No folder", trailing: note?.folderID == nil ? "checkmark" : nil) { move(to: nil) }
                         ForEach(store.data.folders) { folder in
-                            ActionRow(folder.name, "folder", trailing: note?.folderID == folder.id ? "checkmark" : nil) {
+                            ActionRow(folder.name, trailing: note?.folderID == folder.id ? "checkmark" : nil) {
                                 move(to: folder.id)
                             }
                         }
@@ -477,19 +601,6 @@ struct Notebook: View {
                     }
                 }
             }
-        case .settings:
-            NotebookSettings(store: store, close: dismissSubmenu)
-                .frame(maxHeight: 420)
-        case .source:
-            MarkdownSourcePanel(source: note?.document.markdown ?? "") { draft in
-                if let draft {
-                    editor.controller?.replaceSource(draft)
-                    closeDrawer()
-                } else {
-                    dismissSubmenu()
-                }
-            }
-            .frame(maxHeight: 320)
         case .code:
             VStack(spacing: 0) {
                 menuHeader("Code blocks", back: true, close: dismissSubmenu)
@@ -502,6 +613,36 @@ struct Notebook: View {
                 FindInNote(document: note?.document ?? MarkdownNote("")) { jump($0, selection: $1) }
             }
             .frame(maxHeight: 300)
+        }
+    }
+
+    private func nameEditor(_ naming: Naming, close: @escaping () -> Void) -> some View {
+        VStack(spacing: 0) {
+            menuHeader(naming.title, back: true, close: close)
+            TextField("Name", text: $name)
+                .accessibilityIdentifier("nameEntry")
+                .textFieldStyle(.plain)
+                .padding(12)
+                .overlay(alignment: .bottom) { Rule() }
+                .onSubmit { saveName(naming) }
+            Button("Save") { saveName(naming) }
+                .buttonStyle(RectangularButton())
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+
+    private func submenuHeight(_ item: Submenu) -> CGFloat {
+        switch item {
+        case .name: return 136
+        case .code, .find: return 300
+        case .info: return 264
+        case .move: return CGFloat(min(10, store.data.folders.count + 2)) * 44
+        case .notes(let filter):
+            let count = store.data.matching(filter, query: search).count
+            let folderControls = if case .folder = filter { 112.0 } else { 0.0 }
+            let searchField = filter == .search ? 46.0 : 0.0
+            return min(420, 44 + folderControls + searchField + CGFloat(max(1, count)) * 72)
         }
     }
 
@@ -518,7 +659,7 @@ struct Notebook: View {
 
     private func openDrawer(_ side: Drawer) {
         if drawer == side { closeDrawer(); return }
-        if drawer == nil { suspendEditor() }
+        if drawer == nil && page == nil { suspendEditor() }
         clearSubmenu()
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { drawer = side }
     }
@@ -526,7 +667,7 @@ struct Notebook: View {
     private func closeDrawer(restore: Bool = true) {
         clearSubmenu()
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { drawer = nil }
-        if restore { resumeEditor() }
+        if restore && page == nil { resumeEditor() }
         else { editor.suspended = nil }
     }
 
@@ -544,8 +685,62 @@ struct Notebook: View {
     }
 
     private func newNote(in folder: UUID? = nil) {
+        if page == nil { rememberEditor() }
         store.change { $0.newNote(folderID: folder) }
+        showEditor(restorePosition: false)
+    }
+
+    private func duplicateNote() {
+        guard let note else { return }
+        rememberEditor()
+        store.change { $0.duplicate(note.id) }
+        showEditor(restorePosition: false)
+    }
+
+    private func rememberEditor() {
+        guard page == nil, let id = note?.id, let controller = editor.controller else { return }
+        editor.positions[id] = controller.leaveNote()
+    }
+
+    private func showPage(_ destination: Page) {
+        if page == nil { rememberEditor() }
+        if destination == .settings { previousPage = page }
+        else { previousPage = nil }
+        libraryNaming = nil
         closeDrawer(restore: false)
+        page = destination
+    }
+
+    private func showEditor(restorePosition: Bool = true) {
+        closeDrawer(restore: false)
+        libraryNaming = nil
+        page = nil
+        previousPage = nil
+        guard restorePosition, let id = note?.id, let position = editor.positions[id] else { return }
+        DispatchQueue.main.async {
+            if page == nil && note?.id == id { editor.controller?.restorePosition(position) }
+        }
+    }
+
+    private func dismissPage() {
+        if let previousPage {
+            self.previousPage = nil
+            page = previousPage
+        } else {
+            showEditor()
+        }
+    }
+
+    private func runCommand(_ command: NotebookCommand) {
+        switch command {
+        case .newNote: newNote()
+        case .find:
+            if drawer != .right { openDrawer(.right) }
+            if submenu != .find { openSubmenu(.find) }
+        case .duplicate: duplicateNote()
+        case .settings: showPage(.settings)
+        default: break
+        }
     }
 
     private func openSubmenu(_ item: Submenu) {
@@ -584,7 +779,9 @@ struct Notebook: View {
 
     private func editName(_ target: Naming, initial: String, fromRoot: Bool = false) {
         name = initial
-        if fromRoot {
+        if drawer == nil, case .library = page {
+            libraryNaming = target
+        } else if fromRoot {
             openSubmenu(.name(target))
         } else {
             previousSubmenu = submenu
@@ -598,7 +795,8 @@ struct Notebook: View {
         switch naming {
         case .note(let id):
             store.edit(id) { $0.title = trimmed }
-            dismissSubmenu()
+            if libraryNaming != nil { libraryNaming = nil }
+            else { dismissSubmenu() }
         case .folder(let id):
             if let id {
                 store.change { data in
@@ -637,19 +835,23 @@ private struct MarkdownSourcePanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Button("Cancel") { finish(nil) }.frame(minHeight: 44)
-                Spacer()
-                Text("Markdown source").font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
+            HStack(spacing: 8) {
+                Button("Cancel") { finish(nil) }
+                    .buttonStyle(RectangularButton())
+                    .fixedSize(horizontal: true, vertical: false)
+                Text("Markdown source").font(.custom("Baskerville-SemiBold", size: 22, relativeTo: .title2))
+                    .lineLimit(1).minimumScaleFactor(0.55)
+                    .frame(maxWidth: .infinity)
                     .accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button("Save") { finish(draft) }.frame(minHeight: 44)
+                Button("Save") { finish(draft) }
+                    .buttonStyle(RectangularButton())
+                    .fixedSize(horizontal: true, vertical: false)
                     .accessibilityIdentifier("saveMarkdownSource")
             }
             .padding(.horizontal, 12)
             Rule()
             SourceTextView(text: $draft)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(10)
         }
     }
@@ -666,8 +868,8 @@ private struct SourceTextView: UIViewRepresentable {
         view.backgroundColor = .clear
         view.textColor = Ink.text
         view.tintColor = Ink.accent
-        view.font = UIFontMetrics(forTextStyle: .body)
-            .scaledFont(for: .monospacedSystemFont(ofSize: 16, weight: .regular))
+        view.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: Ink.mono(size: 16))
+        view.dataDetectorTypes = []
         view.adjustsFontForContentSizeCategory = true
         view.autocorrectionType = .no
         view.spellCheckingType = .no
@@ -715,64 +917,104 @@ struct GroupLabel: View {
         Text(title.uppercased()).font(.caption2.weight(.semibold)).tracking(0.9)
             .foregroundStyle(Color(uiColor: Ink.markup))
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, 12).padding(.top, 9).padding(.bottom, 3)
+            .padding(.leading, 12).padding(.top, 6).padding(.bottom, 3)
             .accessibilityAddTraits(.isHeader)
+    }
+}
+
+private struct FittingMenuRows<Rows: View>: View {
+    let rows: Rows
+
+    init(@ViewBuilder rows: () -> Rows) { self.rows = rows() }
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            rows.fixedSize(horizontal: false, vertical: true)
+            ScrollView { rows }.scrollDismissesKeyboard(.interactively)
+        }
+    }
+}
+
+struct RectangularButton: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.custom("GillSans", size: 17, relativeTo: .subheadline))
+            .lineLimit(1).minimumScaleFactor(0.55)
+            .padding(.horizontal, 8)
+            .frame(minWidth: 44, minHeight: 44)
+            .foregroundStyle(Color(uiColor: configuration.role == .destructive ? Ink.destructive : Ink.text))
+            .background(configuration.isPressed ? Color(uiColor: Ink.border) : .clear, in: RoundedRectangle(cornerRadius: 3))
+            .opacity(enabled ? 1 : 0.45)
+            .contentShape(Rectangle())
     }
 }
 
 struct ActionLabel: View {
     let title: String
-    let icon: String
+    var shortcut: String?
     var trailing: String?
+    var codeMark = false
     var destructive = false
 
-    init(_ title: String, icon: String, trailing: String? = nil, destructive: Bool = false) {
+    init(_ title: String, shortcut: String? = nil, trailing: String? = nil, codeMark: Bool = false,
+         destructive: Bool = false) {
         self.title = title
-        self.icon = icon
+        self.shortcut = shortcut
         self.trailing = trailing
+        self.codeMark = codeMark
         self.destructive = destructive
     }
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: icon).font(.system(size: 15)).frame(width: 20)
-                .foregroundStyle(Color(uiColor: destructive ? .systemRed : Ink.accent))
-                .accessibilityHidden(true)
-            Text(title).font(.subheadline)
-            Spacer(minLength: 8)
+            Text(title).font(.custom("GillSans", size: 17, relativeTo: .subheadline))
+                .lineLimit(1).minimumScaleFactor(0.55)
+                .layoutPriority(1)
+            Spacer(minLength: 4)
+            if let keys = codeMark ? "```" : shortcut {
+                Text(verbatim: keys)
+                    .font(.custom("Menlo-Regular", size: codeMark ? 17 : 13, relativeTo: .caption))
+                    .fixedSize()
+                    .foregroundStyle(Color(uiColor: Ink.markup))
+                    .accessibilityHidden(true)
+            }
             if let trailing {
                 Image(systemName: trailing).font(.caption2.weight(.semibold))
                     .foregroundStyle(Color(uiColor: Ink.markup))
                     .accessibilityHidden(true)
             }
         }
-        .foregroundStyle(Color(uiColor: destructive ? .systemRed : Ink.text))
+        .foregroundStyle(Color(uiColor: destructive ? Ink.destructive : Ink.text))
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .padding(.horizontal, 12)
         .contentShape(Rectangle())
-        .overlay(alignment: .bottom) { Rule().padding(.leading, 40) }
+        .overlay(alignment: .bottom) { Rule().padding(.horizontal, 12) }
     }
 }
 
 struct ActionRow: View {
     let title: String
-    let icon: String
+    let shortcut: String?
     let trailing: String?
+    let codeMark: Bool
     let destructive: Bool
     let action: () -> Void
 
-    init(_ title: String, _ icon: String, trailing: String? = nil, destructive: Bool = false,
+    init(_ title: String, shortcut: String? = nil, trailing: String? = nil, codeMark: Bool = false, destructive: Bool = false,
          action: @escaping () -> Void) {
         self.title = title
-        self.icon = icon
+        self.shortcut = shortcut
         self.trailing = trailing
+        self.codeMark = codeMark
         self.destructive = destructive
         self.action = action
     }
 
     var body: some View {
         Button(role: destructive ? .destructive : nil, action: action) {
-            ActionLabel(title, icon: icon, trailing: trailing, destructive: destructive)
+            ActionLabel(title, shortcut: shortcut, trailing: trailing, codeMark: codeMark, destructive: destructive)
         }.buttonStyle(.plain)
     }
 }
@@ -785,7 +1027,8 @@ struct PanelFrame<Content: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+                Text(title).font(.custom("Baskerville-SemiBold", size: 24, relativeTo: .title2))
+                    .lineLimit(1).minimumScaleFactor(0.55).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button(action: close) {
                     Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle())
@@ -828,8 +1071,8 @@ private struct CodeIndex: View {
     let jump: (UUID) -> Void
 
     var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
+        FittingMenuRows {
+            VStack(spacing: 0) {
                 if !document.blocks.contains(where: { if case .code = $0.content { return true }; return false }) {
                     Text("No code blocks").foregroundStyle(Color(uiColor: Ink.markup)).padding(16)
                 }
@@ -841,7 +1084,7 @@ private struct CodeIndex: View {
                                     Text(Ink.languageNames[fence.language.lowercased()] ?? (fence.language.isEmpty ? "Plain text" : fence.language))
                                         .font(.subheadline.weight(.medium))
                                     Text(verbatim: fence.text.isEmpty ? "Empty" : String(fence.text.prefix(160)))
-                                        .font(.system(.footnote, design: .monospaced))
+                                        .font(.custom("Menlo-Regular", size: 13, relativeTo: .footnote))
                                         .lineLimit(2)
                                         .foregroundStyle(Color(uiColor: Ink.markup))
                                 }
@@ -867,7 +1110,7 @@ private struct CodeIndex: View {
                     }
                 }
             }
-        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }.frame(maxWidth: .infinity, alignment: .topLeading)
     }
 }
 
@@ -892,11 +1135,11 @@ private struct FindInNote: View {
             TextField("Find text", text: $search).accessibilityIdentifier("findInNote")
                 .autocorrectionDisabled()
                 .padding(11)
-                .background(Color(uiColor: Ink.surface), in: RoundedRectangle(cornerRadius: 5))
+                .background(Color(uiColor: Ink.paper), in: RoundedRectangle(cornerRadius: 3))
                 .padding(12)
             Rule()
-            ScrollView {
-                LazyVStack(spacing: 0) {
+            FittingMenuRows {
+                VStack(spacing: 0) {
                     let results = matches
                     if results.isEmpty && !search.isEmpty {
                         Text("No matches").font(.subheadline).foregroundStyle(Color(uiColor: Ink.markup)).padding(16)
@@ -913,7 +1156,6 @@ private struct FindInNote: View {
                     }
                 }
             }
-            .scrollDismissesKeyboard(.interactively)
         }
     }
 }

@@ -139,9 +139,17 @@ struct NotebookData: Codable, Equatable {
     }
 
     mutating func trash(_ id: UUID) {
-        guard let index = notes.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = notes.firstIndex(where: { $0.id == id && $0.trashed == nil }) else { return }
         notes[index].trashed = Date()
         if currentID == id { currentID = matching(.recent).first?.id }
+    }
+
+    mutating func permanentlyDelete(_ id: UUID) {
+        notes.removeAll { $0.id == id && $0.trashed != nil }
+    }
+
+    mutating func emptyTrash() {
+        notes.removeAll { $0.trashed != nil }
     }
 
     mutating func restore(_ id: UUID) {

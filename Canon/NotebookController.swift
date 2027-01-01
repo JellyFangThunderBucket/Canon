@@ -29,6 +29,7 @@ private final class WritingView: UITextView {
         textContainerInset = isCode ? UIEdgeInsets(top: 5, left: 14, bottom: 10, right: 14)
                                     : UIEdgeInsets(top: 3, left: 0, bottom: 3, right: 0)
         isScrollEnabled = false
+        dataDetectorTypes = []
         alwaysBounceVertical = false
         showsVerticalScrollIndicator = false
         showsHorizontalScrollIndicator = false
@@ -47,6 +48,7 @@ private final class WritingView: UITextView {
             textContainer.widthTracksTextView = true
             textContainer.heightTracksTextView = false
             textContainer.size.height = CGFloat.greatestFiniteMagnitude
+            textContainer.lineBreakMode = settings.wrapCode ? .byCharWrapping : .byWordWrapping
         } else {
             autocorrectionType = settings.correction ? .yes : .no
             spellCheckingType = settings.spelling ? .yes : .no
@@ -119,6 +121,7 @@ private final class WritingView: UITextView {
         // Measure all line fragments independently of the scroll view's previous viewport height.
         let container = NSTextContainer(size: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
+        container.lineBreakMode = textContainer.lineBreakMode
         let layout = NSLayoutManager()
         let storage = NSTextStorage(attributedString: attributedText ?? NSAttributedString(string: ""))
         storage.addLayoutManager(layout)
@@ -140,6 +143,7 @@ private final class BlockRow {
     var copyButton: UIButton?
     var codeScroll: UIScrollView?
     var minimumCodeWidth: NSLayoutConstraint?
+    var wrappedWidth: NSLayoutConstraint?
     weak var menuAnchor: UIButton?
 
     init(container: UIView, editor: WritingView) {
@@ -150,16 +154,70 @@ private final class BlockRow {
     }
 }
 
+private final class AccessoryButton: UIButton {
+    override var isHighlighted: Bool {
+        didSet { backgroundColor = isHighlighted ? Ink.border : .clear }
+    }
+}
+
+private final class WritingToolbar: UIView {
+    let undoButton: UIButton
+    let redoButton: UIButton
+
+    init(leading: [UIButton], undo: UIButton, redo: UIButton, dismiss: UIButton) {
+        undoButton = undo
+        redoButton = redo
+        super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 45))
+        autoresizingMask = [.flexibleWidth]
+        backgroundColor = Ink.surface
+
+        let space = UIView()
+        space.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let row = UIStackView(arrangedSubviews: leading + [space, undo, redo, dismiss])
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.alignment = .center
+        row.spacing = 2
+        addSubview(row)
+
+        let separator = UIView()
+        separator.translatesAutoresizingMaskIntoConstraints = false
+        separator.backgroundColor = Ink.border
+        separator.isUserInteractionEnabled = false
+        addSubview(separator)
+        NSLayoutConstraint.activate([
+            separator.topAnchor.constraint(equalTo: topAnchor),
+            separator.leadingAnchor.constraint(equalTo: leadingAnchor),
+            separator.trailingAnchor.constraint(equalTo: trailingAnchor),
+            separator.heightAnchor.constraint(equalToConstant: 1 / UIScreen.main.scale),
+            row.topAnchor.constraint(equalTo: separator.bottomAnchor),
+            row.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 6),
+            row.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -6),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: 45) }
+}
+
 final class NotebookController: UIViewController, UITextViewDelegate, UITextFieldDelegate {
+    enum ShortcutContext { case editor, menu, hidden }
+
     private var note: MarkdownNote
     private let onChange: (MarkdownNote) -> Void
     private var settings: EditorSettings
     var blockWasDeleted: ((@escaping () -> Void) -> Void)?
+    var onCommand: ((NotebookCommand) -> Void)?
+    var shortcutContext = ShortcutContext.editor
+    var startingPosition: ViewPosition?
     private var lastSaved: MarkdownNote
     private var undoHistory: [Snapshot] = []
     private var redoHistory: [Snapshot] = []
     private var lastTyping: (id: UUID, time: TimeInterval)?
     private var editBookmark: EditorBookmark?
+    private var lastSelection: EditorBookmark?
     private var paperMenu: PaperMenu?
     private weak var menuAnchor: UIView?
     private var inputChange: (block: UUID, range: NSRange, text: String)?
@@ -168,6 +226,11 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         let block: UUID
         let range: NSRange
         var language = false
+    }
+
+    struct ViewPosition {
+        let selection: EditorBookmark?
+        let offset: CGPoint
     }
 
     private struct Snapshot {
@@ -247,10 +310,15 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         super.viewDidAppear(animated)
         guard !didStart else { return }
         didStart = true
-        if let pendingLanguageID {
+        if let startingPosition {
+            restorePosition(startingPosition)
+            self.startingPosition = nil
+        } else if let pendingLanguageID {
             rows[pendingLanguageID]?.languageField?.becomeFirstResponder()
         } else if note.markdown.isEmpty, let first = note.blocks.first {
             focus(first.id)
+        } else {
+            becomeFirstResponder()
         }
     }
 
@@ -259,11 +327,82 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         positionPaperMenu()
         if scroll.bounds.height > 0, scroll.bounds.height != lastViewportHeight {
             lastViewportHeight = scroll.bounds.height
+            let endSpace = max(220, floor(scroll.bounds.height * 0.72))
+            scroll.contentInset.bottom = endSpace
+            scroll.verticalScrollIndicatorInsets.bottom = min(endSpace, 24)
             scheduleCaretUpdate()
         }
     }
 
     private var lastViewportHeight: CGFloat = 0
+
+    override var canBecomeFirstResponder: Bool { true }
+
+    override var keyCommands: [UIKeyCommand]? {
+        guard shortcutContext != .hidden else { return nil }
+        return NotebookCommand.allCases.compactMap { command in
+            guard let input = command.input else { return nil }
+            let key = UIKeyCommand(input: input, modifierFlags: command.modifiers,
+                                   action: #selector(performKey(_:)))
+            key.discoverabilityTitle = commandTitle(command)
+            key.wantsPriorityOverSystemBehavior = true
+            return key
+        }
+    }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        guard action == #selector(performKey(_:)) else { return super.canPerformAction(action, withSender: sender) }
+        if let key = sender as? UIKeyCommand { return command(for: key).map(canExecute) ?? false }
+        return shortcutContext != .hidden
+    }
+
+    private func canExecute(_ command: NotebookCommand) -> Bool {
+        if command == .cancel { return paperMenu != nil }
+        if shortcutContext == .menu { return [.newNote, .find, .duplicate, .settings].contains(command) }
+        guard shortcutContext == .editor else { return false }
+        if command.formatting != nil {
+            return activeEditor?.isCode == false && activeEditor?.markedTextRange == nil
+        }
+        switch command {
+        case .undo: return !undoHistory.isEmpty
+        case .redo: return !redoHistory.isEmpty
+        case .fence: return activeEditor?.markedTextRange == nil
+        default: return true
+        }
+    }
+
+    private func commandTitle(_ command: NotebookCommand) -> String {
+        command == .fence && activeEditor?.isCode == true ? "Exit code block" : command.title
+    }
+
+    private func command(for key: UIKeyCommand) -> NotebookCommand? {
+        NotebookCommand.allCases.first {
+            $0.input == key.input && $0.modifiers == key.modifierFlags
+        }
+    }
+
+    @objc private func performKey(_ key: UIKeyCommand) {
+        guard let command = command(for: key), canExecute(command) else { return }
+        execute(command)
+    }
+
+    private func execute(_ command: NotebookCommand) {
+        dismissPaperMenu()
+        if let format = command.formatting { applyFormatting(format); return }
+        switch command {
+        case .cancel: return
+        case .fence:
+            let enteringLanguage = pendingLanguageID.flatMap { rows[$0]?.languageField?.isFirstResponder } ?? false
+            if activeEditor == nil && !enteringLanguage {
+                if let lastSelection, rows[lastSelection.block] != nil { restoreEditing(lastSelection) }
+                else if let first = note.blocks.first { focus(first.id) }
+            }
+            fenceButton()
+        case .undo: undoEdit()
+        case .redo: redoEdit()
+        default: onCommand?(command)
+        }
+    }
 
     private func blockIndex(_ id: UUID) -> Int? {
         note.blocks.firstIndex { $0.id == id }
@@ -391,6 +530,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         codeScroll.addSubview(editor)
         let matchWidth = editor.widthAnchor.constraint(equalTo: codeScroll.frameLayoutGuide.widthAnchor)
         matchWidth.priority = .defaultHigh
+        let wrappedWidth = editor.widthAnchor.constraint(equalTo: codeScroll.frameLayoutGuide.widthAnchor)
         let minimumCodeWidth = editor.widthAnchor.constraint(greaterThanOrEqualToConstant: 0)
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: card.topAnchor, constant: 2),
@@ -414,6 +554,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         row.copyButton = copy
         row.codeScroll = codeScroll
         row.minimumCodeWidth = minimumCodeWidth
+        row.wrappedWidth = wrappedWidth
         row.menuAnchor = options
         return row
     }
@@ -445,9 +586,17 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
             if row.languageField?.text != fence.info { row.languageField?.text = fence.info }
             row.copyButton?.isEnabled = !fence.text.isEmpty
             setText(Ink.codeAttributes(fence.text, language: tag, settings: settings), in: editor)
-            row.minimumCodeWidth?.constant = editor.requiredCodeWidth()
+            if settings.wrapCode {
+                row.minimumCodeWidth?.isActive = false
+                row.wrappedWidth?.isActive = true
+                row.codeScroll?.setContentOffset(.zero, animated: false)
+            } else {
+                row.wrappedWidth?.isActive = false
+                row.minimumCodeWidth?.constant = editor.requiredCodeWidth()
+                row.minimumCodeWidth?.isActive = true
+            }
+            row.codeScroll?.isScrollEnabled = !settings.wrapCode
             row.codeScroll?.showsHorizontalScrollIndicator = !settings.wrapCode
-            if settings.wrapCode { row.codeScroll?.setContentOffset(.zero, animated: false) }
         }
         updateHeight(editor)
     }
@@ -528,7 +677,25 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         let position = bookmark()
         dismissPaperMenu()
         view.endEditing(true)
+        becomeFirstResponder()
         return position
+    }
+
+    func leaveNote() -> ViewPosition {
+        let position = ViewPosition(selection: bookmark() ?? lastSelection, offset: scroll.contentOffset)
+        _ = suspendEditing()
+        return position
+    }
+
+    func restorePosition(_ position: ViewPosition) {
+        lastSelection = position.selection
+        if let selection = position.selection, let row = rows[selection.block], !selection.language {
+            select(row.editor.projection?.displayRange(selection.range) ?? selection.range, in: row.editor)
+        }
+        view.layoutIfNeeded()
+        let limit = max(0, scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height)
+        scroll.setContentOffset(CGPoint(x: 0, y: min(max(0, position.offset.y), limit)), animated: false)
+        becomeFirstResponder()
     }
 
     func restoreEditing(_ position: EditorBookmark?) {
@@ -630,11 +797,9 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
 
     private func refreshHistoryButtons() {
         for row in rows.values {
-            for bar in [row.editor.inputAccessoryView, row.languageField?.inputAccessoryView].compactMap({ $0 as? UIToolbar }) {
-                for item in bar.items ?? [] {
-                    if item.action == #selector(undoEdit) { item.isEnabled = !undoHistory.isEmpty }
-                    if item.action == #selector(redoEdit) { item.isEnabled = !redoHistory.isEmpty }
-                }
+            for bar in [row.editor.inputAccessoryView, row.languageField?.inputAccessoryView].compactMap({ $0 as? WritingToolbar }) {
+                bar.undoButton.isEnabled = !undoHistory.isEmpty
+                bar.redoButton.isEnabled = !redoHistory.isEmpty
             }
         }
     }
@@ -666,6 +831,8 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
 
     func textViewDidEndEditing(_ textView: UITextView) {
         guard let editor = textView as? WritingView else { return }
+        let range = editor.projection?.sourceRange(editor.selectedRange) ?? editor.selectedRange
+        lastSelection = EditorBookmark(block: editor.blockID, range: range)
         if activeEditor === editor { activeEditor = nil }
         editor.pendingStyles = nil
         editor.pendingCaret = nil
@@ -872,55 +1039,52 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         focusSoon(id)
     }
 
-    private func toolbar(forCode: Bool, pending: Bool = false) -> UIToolbar {
-        let bar = UIToolbar()
-        bar.tintColor = Ink.accent
-        let appearance = UIToolbarAppearance()
-        appearance.configureWithOpaqueBackground()
-        appearance.backgroundColor = Ink.surface
-        appearance.shadowColor = Ink.border
-        bar.standardAppearance = appearance
-        bar.scrollEdgeAppearance = appearance
-        bar.isTranslucent = false
-        bar.sizeToFit()
-        let fence = UIBarButtonItem(title: "```", style: .plain, target: self, action: #selector(fenceButton))
-        fence.setTitleTextAttributes([.font: UIFont.monospacedSystemFont(ofSize: 19, weight: .semibold)], for: .normal)
-        if pending {
-            fence.accessibilityLabel = "Start writing code"
-        } else {
-            fence.accessibilityLabel = forCode ? "Exit code block" : "Insert code block"
-            fence.accessibilityIdentifier = forCode ? "exitCodeBlock" : "insertCodeBlock"
-        }
-        let aa = UIButton(type: .system)
+    private func toolbar(forCode: Bool, pending: Bool = false) -> WritingToolbar {
+        let fence = accessoryButton(pending ? "Start writing code" : (forCode ? "Exit code block" : "Insert code block"),
+                                    id: pending ? "startCodeBlock" : (forCode ? "exitCodeBlock" : "insertCodeBlock"))
+        fence.setTitle("```", for: .normal)
+        fence.titleLabel?.font = Ink.mono(size: 19)
+        fence.addTarget(self, action: #selector(fenceButton), for: .touchUpInside)
+
+        let aa = accessoryButton("Format text", id: "formatText")
         aa.setTitle("Aa", for: .normal)
-        aa.tintColor = Ink.accent
-        aa.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        aa.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        aa.accessibilityLabel = "Format text"
-        aa.accessibilityIdentifier = "formatText"
+        aa.titleLabel?.font = Ink.menuFont(compatibleWith: traitCollection)
         aa.isEnabled = !forCode
         aa.addAction(UIAction { [weak self, weak aa] _ in
             guard let aa else { return }
             self?.showFormattingMenu(from: aa)
         }, for: .touchUpInside)
-        let format = UIBarButtonItem(customView: aa)
-        let undo = UIBarButtonItem(image: UIImage(systemName: "arrow.uturn.backward"), style: .plain,
-                                   target: self, action: #selector(undoEdit))
-        undo.accessibilityLabel = "Undo"
-        undo.accessibilityIdentifier = "editorUndo"
+        let command = accessoryButton("Commands", id: "editorCommands")
+        command.setTitle("⌘", for: .normal)
+        command.setTitleColor(Ink.accent, for: .normal)
+        command.titleLabel?.font = Ink.mono(size: 18)
+        command.addAction(UIAction { [weak self, weak command] _ in
+            guard let command else { return }
+            self?.showCommandMenu(from: command)
+        }, for: .touchUpInside)
+        let undo = accessoryButton("Undo", id: "editorUndo", image: "arrow.uturn.backward")
+        undo.addTarget(self, action: #selector(undoEdit), for: .touchUpInside)
         undo.isEnabled = !undoHistory.isEmpty
-        let redo = UIBarButtonItem(image: UIImage(systemName: "arrow.uturn.forward"), style: .plain,
-                                   target: self, action: #selector(redoEdit))
-        redo.accessibilityLabel = "Redo"
-        redo.accessibilityIdentifier = "editorRedo"
+        let redo = accessoryButton("Redo", id: "editorRedo", image: "arrow.uturn.forward")
+        redo.addTarget(self, action: #selector(redoEdit), for: .touchUpInside)
         redo.isEnabled = !redoHistory.isEmpty
-        let spacer = UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)
-        let done = UIBarButtonItem(image: UIImage(systemName: "keyboard.chevron.compact.down"), style: .plain,
-                                   target: self, action: #selector(dismissKeyboard))
-        done.accessibilityLabel = "Dismiss keyboard"
-        done.accessibilityIdentifier = "dismissKeyboard"
-        bar.items = [fence, format, spacer, undo, redo, done]
-        return bar
+        let done = accessoryButton("Dismiss keyboard", id: "dismissKeyboard", image: "keyboard.chevron.compact.down")
+        done.addTarget(self, action: #selector(dismissKeyboard), for: .touchUpInside)
+        return WritingToolbar(leading: [fence, aa, command], undo: undo, redo: redo, dismiss: done)
+    }
+
+    private func accessoryButton(_ label: String, id: String, image: String? = nil) -> UIButton {
+        let button = AccessoryButton(type: .custom)
+        button.layer.cornerRadius = 3
+        button.setTitleColor(Ink.text, for: .normal)
+        button.setTitleColor(Ink.markup, for: .disabled)
+        button.tintColor = Ink.text
+        if let image { button.setImage(UIImage(systemName: image)?.withRenderingMode(.alwaysTemplate), for: .normal) }
+        button.accessibilityLabel = label
+        button.accessibilityIdentifier = id
+        button.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        button.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        return button
     }
 
     @objc private func fenceButton() {
@@ -948,16 +1112,17 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
     }
 
     private func showFormattingMenu(from anchor: UIView) {
-        if paperMenu != nil { dismissPaperMenu(); return }
-        func group(_ title: String, _ icon: String, _ formats: [NoteFormatting]) -> PaperMenu.Item {
-            PaperMenu.Item(title: title, symbol: icon, accessory: "chevron.right") { [weak self, weak anchor] in
+        if paperMenu != nil, menuAnchor === anchor { dismissPaperMenu(); return }
+        func group(_ title: String, _ formats: [NoteFormatting]) -> PaperMenu.Item {
+            PaperMenu.Item(title: title, accessory: "chevron.right") { [weak self, weak anchor] in
                 guard let self, let anchor else { return }
-                let back = PaperMenu.Item(title: "Back", symbol: "chevron.left") { [weak self, weak anchor] in
+                let back = PaperMenu.Item(title: "Back", accessory: "chevron.left") { [weak self, weak anchor] in
                     self?.dismissPaperMenu()
                     if let anchor { self?.showFormattingMenu(from: anchor) }
                 }
                 self.paperMenu?.replaceItems([back] + formats.map { format in
-                    PaperMenu.Item(title: format.label, symbol: format.symbol) { [weak self] in
+                    let keys = NotebookCommand.allCases.first { $0.formatting == format }?.shortcut
+                    return PaperMenu.Item(title: format.label, shortcut: keys) { [weak self] in
                         self?.dismissPaperMenu()
                         self?.applyFormatting(format)
                     }
@@ -967,14 +1132,28 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
             }
         }
         showPaperMenu([
-            group("Inline", "textformat", [.bold, .italic, .underline, .strikethrough, .inlineCode]),
-            group("Paragraph", "paragraph", [.title, .heading, .subheading, .blockquote, .divider]),
-            group("Lists", "list.bullet", [.bulletedList, .numberedList, .checklist])
+            group("Inline", [.bold, .italic, .underline, .strikethrough, .inlineCode]),
+            group("Paragraph", [.title, .heading, .subheading, .blockquote, .divider]),
+            group("Lists", [.bulletedList, .numberedList, .checklist])
         ], from: anchor)
+    }
+
+    private func showCommandMenu(from anchor: UIView) {
+        if paperMenu != nil, menuAnchor === anchor { dismissPaperMenu(); return }
+        let items = NotebookCommand.allCases.map { command in
+            PaperMenu.Item(title: commandTitle(command), shortcut: command.shortcut,
+                           enabled: command == .cancel || canExecute(command)) { [weak self] in
+                self?.execute(command)
+            }
+        }
+        showPaperMenu(items, from: anchor)
     }
 
     private func showPaperMenu(_ items: [PaperMenu.Item], from anchor: UIView) {
         dismissPaperMenu()
+        for interaction in activeEditor?.interactions ?? [] {
+            (interaction as? UIEditMenuInteraction)?.dismissMenu()
+        }
         let menu = PaperMenu(items: items)
         menu.frame = view.bounds
         menu.dismiss = { [weak self] in self?.dismissPaperMenu() }
@@ -1012,23 +1191,23 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
     }
 
     private func showCodeMenu(_ id: UUID, from anchor: UIView) {
-        func item(_ title: String, _ symbol: String, destructive: Bool = false,
+        func item(_ title: String, destructive: Bool = false,
                   _ action: @escaping (NotebookController) -> Void) -> PaperMenu.Item {
-            PaperMenu.Item(title: title, symbol: symbol, destructive: destructive) { [weak self] in
+            PaperMenu.Item(title: title, destructive: destructive) { [weak self] in
                 guard let self else { return }
                 self.dismissPaperMenu()
                 action(self)
             }
         }
         showPaperMenu([
-            item("Copy", "doc.on.doc") { $0.copyCode(id) },
-            item("Change language", "textformat") { $0.editLanguage(id) },
-            item("Duplicate block", "plus.square.on.square") { $0.duplicateCode(id) },
-            item("Delete block", "trash", destructive: true) { $0.removeCode(id) }
+            item("Copy") { $0.copyCode(id) },
+            item("Change language") { $0.editLanguage(id) },
+            item("Duplicate block") { $0.duplicateCode(id) },
+            item("Delete block", destructive: true) { $0.removeCode(id) }
         ], from: anchor)
     }
 
-    @objc private func dismissKeyboard() { dismissPaperMenu(); view.endEditing(true) }
+    @objc private func dismissKeyboard() { _ = suspendEditing() }
 
     @objc private func tapPaper(_ gesture: UITapGestureRecognizer) {
         guard let last = note.blocks.last, let row = rows[last.id] else { return }
@@ -1129,7 +1308,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
             if let editor = self.activeEditor, editor.isFirstResponder,
                let selection = editor.selectedTextRange {
                 let caret = editor.caretRect(for: selection.end)
-                if let codeScroll = self.rows[editor.blockID]?.codeScroll, !codeScroll.isDragging {
+                if !self.settings.wrapCode, let codeScroll = self.rows[editor.blockID]?.codeScroll, !codeScroll.isDragging {
                     let horizontalCaret = editor.convert(caret, to: codeScroll)
                     codeScroll.scrollRectToVisible(horizontalCaret.insetBy(dx: -14, dy: 0), animated: false)
                 }

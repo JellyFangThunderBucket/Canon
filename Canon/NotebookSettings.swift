@@ -22,7 +22,8 @@ struct NotebookSettings: View {
                                 store.change { $0.settings.appearance = appearance }
                             } label: {
                                 Text(appearance.rawValue.capitalized)
-                                    .font(.subheadline.weight(selected ? .semibold : .regular))
+                                    .font(.custom(selected ? "GillSans-SemiBold" : "GillSans", size: 17, relativeTo: .subheadline))
+                                    .lineLimit(1).minimumScaleFactor(0.65)
                                     .frame(maxWidth: .infinity, minHeight: 44)
                                     .background(selected ? Color(uiColor: Ink.accent).opacity(0.11) : Color.clear)
                                     .contentShape(Rectangle())
@@ -31,8 +32,8 @@ struct NotebookSettings: View {
                             .accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 5))
-                    .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(Color(uiColor: Ink.border)) }
+                    .clipShape(RoundedRectangle(cornerRadius: 3))
+                    .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(Color(uiColor: Ink.border)).allowsHitTesting(false) }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 7)
                     size("Text size", value: store.setting(\.textSize), range: 14...26)
@@ -45,23 +46,23 @@ struct NotebookSettings: View {
                     toggle("Wrap long code lines", store.setting(\.wrapCode))
                     GroupLabel("Storage")
                     ShareLink(item: ExportBackup(data: store.data), preview: SharePreview("Kanōn backup")) {
-                        ActionLabel("Export all notes", icon: "square.and.arrow.up")
+                        ActionLabel("Export all notes")
                     }
                     .buttonStyle(.plain)
-                    ActionRow("Restore notes from backup", "doc.badge.arrow.down") { importer = true }
+                    ActionRow("Restore notes from backup") { importer = true }
                     GroupLabel("About")
                     HStack(spacing: 10) {
                         Image("KanonEmblem").resizable().scaledToFit().frame(width: 36, height: 36)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Kanōn").font(.system(.headline, design: .serif))
+                            Text("Kanōn").font(.custom("Baskerville-SemiBold", size: 20, relativeTo: .headline))
                             Text("JellyFangThunderBucket").font(.footnote).foregroundStyle(Color(uiColor: Ink.markup))
                         }
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 16).padding(.vertical, 6)
                     .overlay(alignment: .bottom) { Rule().padding(.leading, 16) }
-                    InfoRow("Version", Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.2")
+                    InfoRow("Version", Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
                 }
                 .padding(.bottom, 16)
             }
@@ -97,15 +98,21 @@ struct NotebookSettings: View {
     }
 
     private func size(_ title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
-        Stepper(value: value, in: range, step: 1) {
-            HStack {
-                Text(title)
-                Spacer()
-                Text("\(Int(value.wrappedValue)) pt")
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(Color(uiColor: Ink.markup))
-            }
+        HStack(spacing: 4) {
+            Text(title).lineLimit(1).minimumScaleFactor(0.55)
+            Spacer(minLength: 4)
+            Text("\(Int(value.wrappedValue)) pt")
+                .font(.custom("Menlo-Regular", size: 13, relativeTo: .footnote))
+                .foregroundStyle(Color(uiColor: Ink.markup))
+                .fixedSize()
+            Button { value.wrappedValue = max(range.lowerBound, value.wrappedValue - 1) } label: { Image(systemName: "minus") }
+                .accessibilityLabel("Decrease \(title.lowercased())")
+                .disabled(value.wrappedValue <= range.lowerBound)
+            Button { value.wrappedValue = min(range.upperBound, value.wrappedValue + 1) } label: { Image(systemName: "plus") }
+                .accessibilityLabel("Increase \(title.lowercased())")
+                .disabled(value.wrappedValue >= range.upperBound)
         }
+        .buttonStyle(RectangularButton())
         .font(.subheadline)
         .frame(minHeight: 46)
         .padding(.horizontal, 16)
