@@ -372,6 +372,50 @@ final class NotebookTests: XCTestCase {
         app.buttons["Markdown source"].tap()
         XCTAssertEqual(app.textViews["markdownSource"].value as? String, "<u>Kept</u>")
     }
+
+    func testPhysicalKeyEventsRunNativeShortcuts() {
+        let app = XCUIApplication()
+        app.launchEnvironment["CANON_TEST_NOTE_ID"] = UUID().uuidString
+        app.launchEnvironment["CANON_TEST_LEGACY_MARKDOWN"] = "Original note"
+        app.launch()
+
+        let prose = app.textViews["proseEditor"].firstMatch
+        XCTAssertTrue(prose.waitForExistence(timeout: 8))
+        app.typeKey("n", modifierFlags: .command)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6))
+        let continueTyping = app.buttons["Continue"]
+        if continueTyping.exists { continueTyping.tap() }
+
+        app.typeKey("b", modifierFlags: .command)
+        prose.typeText("Bold")
+        app.typeKey("z", modifierFlags: .command)
+        XCTAssertNotEqual(prose.value as? String, "Bold")
+        app.typeKey("z", modifierFlags: [.command, .shift])
+        XCTAssertEqual(prose.value as? String, "Bold")
+
+        app.typeKey("k", modifierFlags: .command)
+        XCTAssertTrue(app.textViews["codeEditor"].waitForExistence(timeout: 5))
+        app.typeKey("k", modifierFlags: .command)
+        XCTAssertTrue(app.buttons["insertCodeBlock"].waitForExistence(timeout: 5))
+
+        app.typeKey("f", modifierFlags: .command)
+        XCTAssertTrue(app.textFields["findInNote"].waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.textFields["findInNote"].waitForNonExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.buttons["closeDrawer"].waitForNonExistence(timeout: 5))
+
+        app.typeKey("d", modifierFlags: .command)
+        XCTAssertTrue(app.staticTexts["Untitled copy"].waitForExistence(timeout: 5))
+        app.typeKey(",", modifierFlags: .command)
+        XCTAssertTrue(app.buttons["closePanel"].waitForExistence(timeout: 5))
+        app.buttons["closePanel"].tap()
+        app.buttons["actionsDrawer"].tap()
+        app.buttons["Markdown source"].tap()
+        let source = app.textViews["markdownSource"]
+        XCTAssertTrue(source.waitForExistence(timeout: 5))
+        XCTAssertTrue((source.value as? String)?.contains("**Bold**") == true)
+    }
     private func commitName(_ value: String, replacing old: String = "", in app: XCUIApplication) {
         let input = app.textFields["nameEntry"]
         XCTAssertTrue(input.waitForExistence(timeout: 5))

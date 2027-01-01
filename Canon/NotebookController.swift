@@ -162,7 +162,11 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
     private var settings: EditorSettings
     var blockWasDeleted: ((@escaping () -> Void) -> Void)?
     var onCommand: ((NotebookCommand) -> Void)?
-    var shortcutContext = ShortcutContext.editor
+    var shortcutContext = ShortcutContext.editor {
+        didSet {
+            if shortcutContext != oldValue { setNeedsUpdateOfKeyCommands() }
+        }
+    }
     var startingPosition: ViewPosition?
     private var lastSaved: MarkdownNote
     private var undoHistory: [Snapshot] = []
@@ -294,7 +298,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         NotebookCommand.allCases.filter(canExecute).map { command in
             let key = UIKeyCommand(input: command.input, modifierFlags: command.modifiers,
                                    action: #selector(performKey(_:)))
-            key.discoverabilityTitle = command.title
+            key.discoverabilityTitle = commandTitle(command)
             key.wantsPriorityOverSystemBehavior = true
             return key
         }
@@ -313,6 +317,10 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         case .fence: return activeEditor?.markedTextRange == nil
         default: return true
         }
+    }
+
+    private func commandTitle(_ command: NotebookCommand) -> String {
+        command == .fence && activeEditor?.isCode == true ? "Exit code block" : command.title
     }
 
     @objc private func performKey(_ key: UIKeyCommand) {
@@ -736,6 +744,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
     }
 
     private func refreshHistoryButtons() {
+        setNeedsUpdateOfKeyCommands()
         for row in rows.values {
             for bar in [row.editor.inputAccessoryView, row.languageField?.inputAccessoryView].compactMap({ $0 as? UIToolbar }) {
                 for item in bar.items ?? [] {
@@ -762,6 +771,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
     func textViewDidBeginEditing(_ textView: UITextView) {
         guard let editor = textView as? WritingView else { return }
         activeEditor = editor
+        setNeedsUpdateOfKeyCommands()
         if editor.isCode && pendingLanguageID == editor.blockID {
             beginCode(editor.blockID, focusEditor: false)
         }
@@ -776,6 +786,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         let range = editor.projection?.sourceRange(editor.selectedRange) ?? editor.selectedRange
         lastSelection = EditorBookmark(block: editor.blockID, range: range)
         if activeEditor === editor { activeEditor = nil }
+        setNeedsUpdateOfKeyCommands()
         editor.pendingStyles = nil
         editor.pendingCaret = nil
         if !editor.isCode, let index = blockIndex(editor.blockID), let row = rows[editor.blockID] {
@@ -1098,9 +1109,8 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
     private func showCommandMenu(from anchor: UIView) {
         if paperMenu != nil, menuAnchor === anchor { dismissPaperMenu(); return }
         let items = NotebookCommand.allCases.map { command in
-            let title = command == .fence && activeEditor?.isCode == true ? "Exit code block" : command.title
-            return PaperMenu.Item(title: title, shortcut: command.shortcut,
-                                  enabled: command == .cancel || canExecute(command)) { [weak self] in
+            PaperMenu.Item(title: commandTitle(command), shortcut: command.shortcut,
+                           enabled: command == .cancel || canExecute(command)) { [weak self] in
                 self?.execute(command)
             }
         }
@@ -1115,6 +1125,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         paperMenu = menu
         menuAnchor = anchor
         view.addSubview(menu)
+        setNeedsUpdateOfKeyCommands()
         positionPaperMenu()
         UIAccessibility.post(notification: .layoutChanged, argument: menu)
     }
@@ -1136,6 +1147,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         paperMenu = nil
         menuAnchor = nil
         menu.removeFromSuperview()
+        setNeedsUpdateOfKeyCommands()
     }
 
     @objc private func codeHeaderPressed(_ gesture: UILongPressGestureRecognizer) {

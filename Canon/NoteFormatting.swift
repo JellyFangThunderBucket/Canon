@@ -23,22 +23,6 @@ enum NoteFormatting: String, CaseIterable, Identifiable {
         }
     }
 
-    var symbol: String {
-        switch self {
-        case .bold: return "bold"
-        case .italic: return "italic"
-        case .underline: return "underline"
-        case .strikethrough: return "strikethrough"
-        case .title, .heading, .subheading: return "textformat.size"
-        case .blockquote: return "quote.opening"
-        case .bulletedList: return "list.bullet"
-        case .numberedList: return "list.number"
-        case .checklist: return "checklist"
-        case .divider: return "minus"
-        case .inlineCode: return "chevron.left.forwardslash.chevron.right"
-        }
-    }
-
     var isInline: Bool {
         switch self {
         case .bold, .italic, .underline, .strikethrough, .inlineCode: return true

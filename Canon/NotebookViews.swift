@@ -652,7 +652,7 @@ struct Notebook: View {
     }
 
     private func rememberEditor() {
-        guard let id = note?.id, let controller = editor.controller else { return }
+        guard page == nil, let id = note?.id, let controller = editor.controller else { return }
         editor.positions[id] = controller.leaveNote()
     }
 
