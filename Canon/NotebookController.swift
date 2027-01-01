@@ -154,6 +154,54 @@ private final class BlockRow {
     }
 }
 
+private final class AccessoryButton: UIButton {
+    override var isHighlighted: Bool {
+        didSet { backgroundColor = isHighlighted ? Ink.border : .clear }
+    }
+}
+
+private final class WritingToolbar: UIView {
+    let undoButton: UIButton
+    let redoButton: UIButton
+
+    init(leading: [UIButton], undo: UIButton, redo: UIButton, dismiss: UIButton) {
+        undoButton = undo
+        redoButton = redo
+        super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 45))
+        autoresizingMask = [.flexibleWidth]
+        backgroundColor = Ink.surface
+
+        let space = UIView()
+        space.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let row = UIStackView(arrangedSubviews: leading + [space, undo, redo, dismiss])
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.alignment = .center
+        row.spacing = 2
+        addSubview(row)
+
+        let separator = UIView()
+        separator.translatesAutoresizingMaskIntoConstraints = false
+        separator.backgroundColor = Ink.border
+        separator.isUserInteractionEnabled = false
+        addSubview(separator)
+        NSLayoutConstraint.activate([
+            separator.topAnchor.constraint(equalTo: topAnchor),
+            separator.leadingAnchor.constraint(equalTo: leadingAnchor),
+            separator.trailingAnchor.constraint(equalTo: trailingAnchor),
+            separator.heightAnchor.constraint(equalToConstant: 1 / UIScreen.main.scale),
+            row.topAnchor.constraint(equalTo: separator.bottomAnchor),
+            row.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 6),
+            row.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -6),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: 45) }
+}
+
 final class NotebookController: UIViewController, UITextViewDelegate, UITextFieldDelegate {
     enum ShortcutContext { case editor, menu, hidden }
 
@@ -752,11 +800,9 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
 
     private func refreshHistoryButtons() {
         for row in rows.values {
-            for bar in [row.editor.inputAccessoryView, row.languageField?.inputAccessoryView].compactMap({ $0 as? UIToolbar }) {
-                for item in bar.items ?? [] {
-                    if item.action == #selector(undoEdit) { item.isEnabled = !undoHistory.isEmpty }
-                    if item.action == #selector(redoEdit) { item.isEnabled = !redoHistory.isEmpty }
-                }
+            for bar in [row.editor.inputAccessoryView, row.languageField?.inputAccessoryView].compactMap({ $0 as? WritingToolbar }) {
+                bar.undoButton.isEnabled = !undoHistory.isEmpty
+                bar.redoButton.isEnabled = !redoHistory.isEmpty
             }
         }
     }
@@ -996,67 +1042,52 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         focusSoon(id)
     }
 
-    private func toolbar(forCode: Bool, pending: Bool = false) -> UIToolbar {
-        let bar = UIToolbar()
-        bar.tintColor = Ink.accent
-        let appearance = UIToolbarAppearance()
-        appearance.configureWithOpaqueBackground()
-        appearance.backgroundColor = Ink.surface
-        appearance.shadowColor = Ink.border
-        bar.standardAppearance = appearance
-        bar.scrollEdgeAppearance = appearance
-        bar.isTranslucent = false
-        bar.sizeToFit()
-        let fence = UIBarButtonItem(title: "```", style: .plain, target: self, action: #selector(fenceButton))
-        fence.width = 44
-        fence.setTitleTextAttributes([.font: Ink.mono(size: 19)], for: .normal)
-        if pending {
-            fence.accessibilityLabel = "Start writing code"
-        } else {
-            fence.accessibilityLabel = forCode ? "Exit code block" : "Insert code block"
-            fence.accessibilityIdentifier = forCode ? "exitCodeBlock" : "insertCodeBlock"
-        }
-        let aa = UIButton(type: .system)
+    private func toolbar(forCode: Bool, pending: Bool = false) -> WritingToolbar {
+        let fence = accessoryButton(pending ? "Start writing code" : (forCode ? "Exit code block" : "Insert code block"),
+                                    id: pending ? "startCodeBlock" : (forCode ? "exitCodeBlock" : "insertCodeBlock"))
+        fence.setTitle("```", for: .normal)
+        fence.titleLabel?.font = Ink.mono(size: 19)
+        fence.addTarget(self, action: #selector(fenceButton), for: .touchUpInside)
+
+        let aa = accessoryButton("Format text", id: "formatText")
         aa.setTitle("Aa", for: .normal)
-        aa.tintColor = Ink.accent
-        aa.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        aa.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        aa.accessibilityLabel = "Format text"
-        aa.accessibilityIdentifier = "formatText"
+        aa.titleLabel?.font = Ink.menuFont(compatibleWith: traitCollection)
         aa.isEnabled = !forCode
         aa.addAction(UIAction { [weak self, weak aa] _ in
             guard let aa else { return }
             self?.showFormattingMenu(from: aa)
         }, for: .touchUpInside)
-        let format = UIBarButtonItem(customView: aa)
-        let command = UIButton(type: .system)
+        let command = accessoryButton("Commands", id: "editorCommands")
         command.setTitle("⌘", for: .normal)
+        command.setTitleColor(Ink.accent, for: .normal)
         command.titleLabel?.font = Ink.mono(size: 18)
-        command.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        command.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        command.accessibilityLabel = "Commands"
-        command.accessibilityIdentifier = "editorCommands"
         command.addAction(UIAction { [weak self, weak command] _ in
             guard let command else { return }
             self?.showCommandMenu(from: command)
         }, for: .touchUpInside)
-        let undo = UIBarButtonItem(image: UIImage(systemName: "arrow.uturn.backward"), style: .plain,
-                                   target: self, action: #selector(undoEdit))
-        undo.accessibilityLabel = "Undo"
-        undo.accessibilityIdentifier = "editorUndo"
+        let undo = accessoryButton("Undo", id: "editorUndo", image: "arrow.uturn.backward")
+        undo.addTarget(self, action: #selector(undoEdit), for: .touchUpInside)
         undo.isEnabled = !undoHistory.isEmpty
-        let redo = UIBarButtonItem(image: UIImage(systemName: "arrow.uturn.forward"), style: .plain,
-                                   target: self, action: #selector(redoEdit))
-        redo.accessibilityLabel = "Redo"
-        redo.accessibilityIdentifier = "editorRedo"
+        let redo = accessoryButton("Redo", id: "editorRedo", image: "arrow.uturn.forward")
+        redo.addTarget(self, action: #selector(redoEdit), for: .touchUpInside)
         redo.isEnabled = !redoHistory.isEmpty
-        let spacer = UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)
-        let done = UIBarButtonItem(image: UIImage(systemName: "keyboard.chevron.compact.down"), style: .plain,
-                                   target: self, action: #selector(dismissKeyboard))
-        done.accessibilityLabel = "Dismiss keyboard"
-        done.accessibilityIdentifier = "dismissKeyboard"
-        bar.items = [fence, format, UIBarButtonItem(customView: command), spacer, undo, redo, done]
-        return bar
+        let done = accessoryButton("Dismiss keyboard", id: "dismissKeyboard", image: "keyboard.chevron.compact.down")
+        done.addTarget(self, action: #selector(dismissKeyboard), for: .touchUpInside)
+        return WritingToolbar(leading: [fence, aa, command], undo: undo, redo: redo, dismiss: done)
+    }
+
+    private func accessoryButton(_ label: String, id: String, image: String? = nil) -> UIButton {
+        let button = AccessoryButton(type: .custom)
+        button.layer.cornerRadius = 3
+        button.setTitleColor(Ink.text, for: .normal)
+        button.setTitleColor(Ink.markup, for: .disabled)
+        button.tintColor = Ink.text
+        if let image { button.setImage(UIImage(systemName: image)?.withRenderingMode(.alwaysTemplate), for: .normal) }
+        button.accessibilityLabel = label
+        button.accessibilityIdentifier = id
+        button.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        button.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        return button
     }
 
     @objc private func fenceButton() {
@@ -1123,6 +1154,9 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
 
     private func showPaperMenu(_ items: [PaperMenu.Item], from anchor: UIView) {
         dismissPaperMenu()
+        for interaction in activeEditor?.interactions ?? [] {
+            (interaction as? UIEditMenuInteraction)?.dismissMenu()
+        }
         let menu = PaperMenu(items: items)
         menu.frame = view.bounds
         menu.dismiss = { [weak self] in self?.dismissPaperMenu() }

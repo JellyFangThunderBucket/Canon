@@ -87,6 +87,8 @@ final class PaperMenu: UIView {
                 keys.text = shortcut
                 keys.font = Ink.mono(size: 13)
                 keys.textColor = Ink.markup
+                keys.textAlignment = .right
+                keys.setContentHuggingPriority(.required, for: .horizontal)
                 keys.setContentCompressionResistancePriority(.required, for: .horizontal)
                 content.addArrangedSubview(keys)
             }

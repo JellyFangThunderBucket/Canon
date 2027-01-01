@@ -352,7 +352,7 @@ final class NotebookTests: XCTestCase {
         app.launch()
         let prose = app.textViews["proseEditor"]
         XCTAssertTrue(prose.waitForExistence(timeout: 8))
-        prose.tap()
+        if !app.keyboards.firstMatch.exists { prose.tap() }
         let continueTyping = app.buttons["Continue"]
         if continueTyping.exists { continueTyping.tap() }
         let commands = app.buttons["editorCommands"]
