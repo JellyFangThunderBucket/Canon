@@ -109,6 +109,7 @@ struct Notebook: View {
                 VStack {
                     Spacer()
                     Button("New note") { newNote() }.buttonStyle(RectangularButton())
+                        .keyboardShortcut("n", modifiers: .command)
                     Spacer()
                 }
                 .frame(maxWidth: .infinity)
@@ -193,7 +194,6 @@ struct Notebook: View {
                     .buttonStyle(RectangularButton())
                     .disabled(note == nil)
                     .accessibilityIdentifier("returnToEditor")
-                    .keyboardShortcut(.escape, modifiers: [])
                 iconButton("Settings", icon: "gearshape", id: "librarySettings") { showPage(.settings) }
             }
             .padding(.horizontal, 8)
@@ -337,7 +337,6 @@ struct Notebook: View {
             Spacer()
             if !back {
                 iconButton("Close drawer", icon: "xmark", id: "closeDrawer", perform: close)
-                    .keyboardShortcut(.escape, modifiers: [])
             }
         }
         .padding(.trailing, 4)
@@ -356,7 +355,7 @@ struct Notebook: View {
 
     private var notebookRows: some View {
         VStack(spacing: 0) {
-            ActionRow("New note", shortcut: page == nil ? NotebookCommand.newNote.shortcut : nil) { newNote() }
+            ActionRow("New note", shortcut: page == nil && note != nil ? NotebookCommand.newNote.shortcut : nil) { newNote() }
             menuLink("Search", to: .notes(.search))
             ActionRow("All notes") { showPage(.library(.all)) }
             menuLink("Recent notes", to: .notes(.recent))
@@ -508,7 +507,7 @@ struct Notebook: View {
             }
 
             GroupLabel("Application")
-            ActionRow("Settings", shortcut: NotebookCommand.settings.shortcut) { showPage(.settings) }
+            ActionRow("Settings", shortcut: note == nil ? nil : NotebookCommand.settings.shortcut) { showPage(.settings) }
             if let note {
                 Spacer().frame(height: 8)
                 ActionRow("Move to Trash", destructive: true) {
@@ -694,7 +693,6 @@ struct Notebook: View {
             if submenu != .find { openSubmenu(.find) }
         case .duplicate: duplicateNote()
         case .settings: showPage(.settings)
-        case .cancel: if drawer != nil { closeDrawer() }
         default: break
         }
     }
@@ -795,7 +793,6 @@ private struct MarkdownSourcePanel: View {
                 Button("Cancel") { finish(nil) }
                     .buttonStyle(RectangularButton())
                     .fixedSize(horizontal: true, vertical: false)
-                    .keyboardShortcut(.escape, modifiers: [])
                 Text("Markdown source").font(.custom("Baskerville-SemiBold", size: 22, relativeTo: .title2))
                     .lineLimit(1).minimumScaleFactor(0.55)
                     .frame(maxWidth: .infinity)
@@ -994,7 +991,6 @@ struct PanelFrame<Content: View>: View {
                 .foregroundStyle(Color(uiColor: Ink.accent))
                 .accessibilityLabel("Close")
                 .accessibilityIdentifier("closePanel")
-                .keyboardShortcut(.escape, modifiers: [])
             }
             .padding(.leading, 16)
             .padding(.trailing, 5)

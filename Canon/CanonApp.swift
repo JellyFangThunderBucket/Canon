@@ -29,7 +29,7 @@ enum NotebookCommand: CaseIterable {
         }
     }
 
-    var input: String {
+    var input: String? {
         switch self {
         case .newNote: "n"
         case .find: "f"
@@ -40,7 +40,7 @@ enum NotebookCommand: CaseIterable {
         case .undo, .redo: "z"
         case .duplicate: "d"
         case .settings: ","
-        case .cancel: UIKeyCommand.inputEscape
+        case .cancel: nil
         }
     }
 
@@ -52,8 +52,8 @@ enum NotebookCommand: CaseIterable {
         }
     }
 
-    var shortcut: String {
-        if self == .cancel { return "Esc" }
+    var shortcut: String? {
+        guard let input else { return nil }
         return (self == .redo ? "⌘⇧" : "⌘") + input.uppercased()
     }
 

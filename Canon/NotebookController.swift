@@ -340,8 +340,9 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
 
     override var keyCommands: [UIKeyCommand]? {
         guard shortcutContext != .hidden else { return nil }
-        return NotebookCommand.allCases.map { command in
-            let key = UIKeyCommand(input: command.input, modifierFlags: command.modifiers,
+        return NotebookCommand.allCases.compactMap { command in
+            guard let input = command.input else { return nil }
+            let key = UIKeyCommand(input: input, modifierFlags: command.modifiers,
                                    action: #selector(performKey(_:)))
             key.discoverabilityTitle = commandTitle(command)
             key.wantsPriorityOverSystemBehavior = true
@@ -356,7 +357,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
     }
 
     private func canExecute(_ command: NotebookCommand) -> Bool {
-        if command == .cancel { return paperMenu != nil || shortcutContext == .menu }
+        if command == .cancel { return paperMenu != nil }
         if shortcutContext == .menu { return [.newNote, .find, .duplicate, .settings].contains(command) }
         guard shortcutContext == .editor else { return false }
         if command.formatting != nil {
@@ -385,26 +386,11 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         execute(command)
     }
 
-    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        let escape = presses.filter { $0.key?.keyCode == .keyboardEscape }
-        if !escape.isEmpty && canExecute(.cancel) {
-            execute(.cancel)
-            let remaining = presses.subtracting(escape)
-            if !remaining.isEmpty { super.pressesBegan(remaining, with: event) }
-        } else {
-            super.pressesBegan(presses, with: event)
-        }
-    }
-
     private func execute(_ command: NotebookCommand) {
-        if command == .cancel {
-            if paperMenu != nil { dismissPaperMenu() }
-            else { onCommand?(.cancel) }
-            return
-        }
         dismissPaperMenu()
         if let format = command.formatting { applyFormatting(format); return }
         switch command {
+        case .cancel: return
         case .fence:
             let enteringLanguage = pendingLanguageID.flatMap { rows[$0]?.languageField?.isFirstResponder } ?? false
             if activeEditor == nil && !enteringLanguage {
