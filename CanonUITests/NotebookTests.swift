@@ -401,8 +401,6 @@ final class NotebookTests: XCTestCase {
         app.typeKey("f", modifierFlags: .command)
         XCTAssertTrue(app.textFields["findInNote"].waitForExistence(timeout: 5))
         app.typeKey(.escape, modifierFlags: [])
-        XCTAssertTrue(app.textFields["findInNote"].waitForNonExistence(timeout: 5))
-        app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(app.buttons["closeDrawer"].waitForNonExistence(timeout: 5))
 
         app.typeKey("d", modifierFlags: .command)

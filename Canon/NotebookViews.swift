@@ -337,6 +337,7 @@ struct Notebook: View {
             Spacer()
             if !back {
                 iconButton("Close drawer", icon: "xmark", id: "closeDrawer", perform: close)
+                    .keyboardShortcut(.escape, modifiers: [])
             }
         }
         .padding(.trailing, 4)
@@ -693,9 +694,7 @@ struct Notebook: View {
             if submenu != .find { openSubmenu(.find) }
         case .duplicate: duplicateNote()
         case .settings: showPage(.settings)
-        case .cancel:
-            if submenu != nil { dismissSubmenu() }
-            else if drawer != nil { closeDrawer() }
+        case .cancel: if drawer != nil { closeDrawer() }
         default: break
         }
     }

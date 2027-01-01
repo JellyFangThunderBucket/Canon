@@ -385,6 +385,17 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         execute(command)
     }
 
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let escape = presses.filter { $0.key?.keyCode == .keyboardEscape }
+        if !escape.isEmpty && canExecute(.cancel) {
+            execute(.cancel)
+            let remaining = presses.subtracting(escape)
+            if !remaining.isEmpty { super.pressesBegan(remaining, with: event) }
+        } else {
+            super.pressesBegan(presses, with: event)
+        }
+    }
+
     private func execute(_ command: NotebookCommand) {
         if command == .cancel {
             if paperMenu != nil { dismissPaperMenu() }
