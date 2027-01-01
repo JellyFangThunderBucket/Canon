@@ -85,6 +85,8 @@ final class NotebookDataTests: XCTestCase {
         XCTAssertEqual(library.matching(.search, query: "CAFE").map(\.id), [one])
         XCTAssertEqual(library.matching(.search, query: "Reading").map(\.id), [one])
         XCTAssertEqual(library.matching(.folder(library.folders[0].id)).map(\.id), [one])
+        XCTAssertEqual(library.matching(.folder(library.folders[0].id), query: "Café").map(\.id), [one])
+        XCTAssertTrue(library.matching(.folder(library.folders[0].id), query: "Example").isEmpty)
         XCTAssertEqual(library.matching(.pinned).map(\.id), [one])
         library.trash(two)
         XCTAssertEqual(library.current?.id, one)
@@ -105,6 +107,22 @@ final class NotebookDataTests: XCTestCase {
         var invalid = backup
         invalid.notes.append(invalid.notes[0])
         XCTAssertThrowsError(try NotebookData.decode(invalid.encoded()))
+    }
+
+    func testOutlineUsesVisibleHeadingTextAndIgnoresCode() throws {
+        let markdown = "# **Notes** 📝\n\nIntro\n```text\n## Literal heading\n```\n### Follow-up"
+        let document = MarkdownNote(markdown)
+        XCTAssertEqual(document.headings.map(\.title), ["Notes 📝", "Follow-up"])
+        XCTAssertEqual(document.headings.map(\.level), [1, 3])
+        XCTAssertEqual(document.headings.map(\.block), [document.blocks[0].id, document.blocks[2].id])
+        for heading in document.headings {
+            let block = try XCTUnwrap(document.blocks.first { $0.id == heading.block })
+            let rendered = ProseMarkup(block.content.markdown)
+            let visibleOffset = rendered.displayOffset(heading.range.location)
+            let visible = rendered.text as NSString
+            XCTAssertTrue(visible.substring(from: visibleOffset).hasPrefix(heading.title))
+        }
+        XCTAssertEqual(document.markdown, markdown)
     }
 
     func testLibrarySortingAndPermanentDeletionProtectsLiveNotes() throws {

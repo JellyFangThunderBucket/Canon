@@ -167,16 +167,15 @@ struct NotebookData: Codable, Equatable {
     }
 
     func matching(_ filter: NoteFilter, query: String = "") -> [SavedNote] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let visible = notes.filter { note in
+            if !term.isEmpty && !note.title.localizedStandardContains(term) &&
+                !note.document.markdown.localizedStandardContains(term) { return false }
             if filter == .trash { return note.trashed != nil }
             guard note.trashed == nil else { return false }
             switch filter {
             case .pinned: return note.pinned
             case .folder(let id): return note.folderID == id
-            case .search:
-                let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-                return term.isEmpty || note.title.localizedStandardContains(term) ||
-                    note.document.markdown.localizedStandardContains(term)
             default: return true
             }
         }

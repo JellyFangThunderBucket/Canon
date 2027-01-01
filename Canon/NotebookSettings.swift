@@ -22,7 +22,7 @@ struct NotebookSettings: View {
                                 store.change { $0.settings.appearance = appearance }
                             } label: {
                                 Text(appearance.rawValue.capitalized)
-                                    .font(.custom(selected ? "GillSans-SemiBold" : "GillSans", size: 17, relativeTo: .subheadline))
+                                    .font(.subheadline.weight(selected ? .semibold : .regular))
                                     .lineLimit(1).minimumScaleFactor(0.65)
                                     .frame(maxWidth: .infinity, minHeight: 44)
                                     .background(selected ? Color(uiColor: Ink.accent).opacity(0.11) : Color.clear)
@@ -32,8 +32,8 @@ struct NotebookSettings: View {
                             .accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 3))
-                    .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(Color(uiColor: Ink.border)).allowsHitTesting(false) }
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Color(uiColor: Ink.border)).allowsHitTesting(false) }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 7)
                     size("Text size", value: store.setting(\.textSize), range: 14...26)
