@@ -4,10 +4,8 @@ import UIKit
 final class PaperMenu: UIView {
     struct Item {
         let title: String
-        var shortcut: String? = nil
         var accessory: String? = nil
         var destructive = false
-        var enabled = true
         var action: () -> Void
     }
 
@@ -27,7 +25,7 @@ final class PaperMenu: UIView {
         addSubview(backdrop)
 
         canvas.backgroundColor = Ink.surface
-        canvas.layer.cornerRadius = 3
+        canvas.layer.cornerRadius = 9
         canvas.layer.borderWidth = 1 / UIScreen.main.scale
         canvas.clipsToBounds = true
         canvas.alwaysBounceVertical = false
@@ -63,8 +61,6 @@ final class PaperMenu: UIView {
         for (index, item) in items.enumerated() {
             let row = UIButton(type: .custom)
             row.accessibilityLabel = item.title
-            row.accessibilityHint = item.shortcut
-            row.isEnabled = item.enabled
             row.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
             row.addAction(UIAction { _ in item.action() }, for: .touchUpInside)
             let content = UIStackView()
@@ -78,20 +74,9 @@ final class PaperMenu: UIView {
             title.font = Ink.menuFont(compatibleWith: traitCollection)
             title.adjustsFontForContentSizeCategory = true
             title.textColor = item.destructive ? Ink.destructive : Ink.text
-            title.alpha = item.enabled ? 1 : 0.45
             title.adjustsFontSizeToFitWidth = true
             title.minimumScaleFactor = 0.5
             content.addArrangedSubview(title)
-            if let shortcut = item.shortcut {
-                let keys = UILabel()
-                keys.text = shortcut
-                keys.font = Ink.mono(size: 13)
-                keys.textColor = Ink.markup
-                keys.textAlignment = .right
-                keys.setContentHuggingPriority(.required, for: .horizontal)
-                keys.setContentCompressionResistancePriority(.required, for: .horizontal)
-                content.addArrangedSubview(keys)
-            }
             if let accessory = item.accessory {
                 let icon = UIImageView(image: UIImage(systemName: accessory))
                 icon.tintColor = Ink.markup
@@ -131,8 +116,7 @@ final class PaperMenu: UIView {
         let font = Ink.menuFont(compatibleWith: traitCollection)
         let idealWidth = items.map { item in
             let arrowSpace: CGFloat = item.accessory == nil ? 0 : 20
-            let shortcutSpace = item.shortcut.map { ($0 as NSString).size(withAttributes: [.font: Ink.mono(size: 13)]).width + 16 } ?? 0
-            return (item.title as NSString).size(withAttributes: [.font: font]).width + shortcutSpace + arrowSpace + 26
+            return (item.title as NSString).size(withAttributes: [.font: font]).width + arrowSpace + 26
         }.max() ?? 168
         let width = min(visible.width, max(168, ceil(idealWidth)))
         if canvas.bounds.width != width {

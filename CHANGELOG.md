@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.4
+
+- Made Notes the home for search, folders, Trash, Settings, and one Recently opened filter.
+- Unified note actions into a grouped sheet available from the editor and the keyboard accessory. Sharing and export have one home inside that sheet.
+- Added On this page to navigate Markdown headings and jump to or copy code blocks.
+- Used native sans-serif typography for reading and navigation, with the serif wordmark and monospaced code.
+
 ## 0.1.3
 
 - Added a note library with previews, modification dates, pinned notes first, and direct navigation to the editor.

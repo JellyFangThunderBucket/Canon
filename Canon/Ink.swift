@@ -22,9 +22,7 @@ enum Ink {
     static let number = color(0x315789, 0xA2C7F1)
 
     static func body(_ settings: EditorSettings) -> UIFont {
-        UIFontMetrics(forTextStyle: .body).scaledFont(
-            for: UIFont(name: "AvenirNext-Regular", size: settings.textSize) ?? .systemFont(ofSize: settings.textSize)
-        )
+        UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: settings.textSize))
     }
 
     static func code(_ settings: EditorSettings) -> UIFont {
@@ -38,7 +36,7 @@ enum Ink {
     }
 
     static func menuFont(compatibleWith traits: UITraitCollection) -> UIFont {
-        let base = UIFont(name: "GillSans", size: 17) ?? .systemFont(ofSize: 17)
+        let base = UIFont.systemFont(ofSize: 16)
         return UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: base, compatibleWith: traits)
     }
 
@@ -123,7 +121,7 @@ enum ProseInk {
     static func render(_ projection: ProseMarkup, settings: EditorSettings,
                        hideTrailingBreak: Bool = false) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 4
+        paragraph.lineSpacing = 5
         let result = NSMutableAttributedString(string: projection.text, attributes: [
             .font: Ink.body(settings), .foregroundColor: Ink.text, .paragraphStyle: paragraph
         ])
@@ -134,7 +132,7 @@ enum ProseInk {
             case .title, .heading, .subheading:
                 let increase: Double = line.format == .title ? 9 : line.format == .heading ? 5 : 2
                 let size = settings.textSize + increase
-                let font = UIFont(name: "Baskerville-SemiBold", size: size) ?? .systemFont(ofSize: size, weight: .semibold)
+                let font = UIFont.systemFont(ofSize: size, weight: .semibold)
                 base = UIFontMetrics(forTextStyle: .title2).scaledFont(for: font)
                 result.addAttribute(.font, value: base, range: line.display)
             case .blockquote, .bulletedList, .numberedList, .checklist:

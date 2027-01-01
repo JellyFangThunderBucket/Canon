@@ -221,6 +221,33 @@ struct MarkdownNote: Codable, Equatable {
 }
 
 extension MarkdownNote {
+    struct Heading: Identifiable {
+        let block: UUID
+        let range: NSRange
+        let title: String
+        let level: Int
+        var id: String { "\(block)-\(range.location)" }
+    }
+
+    var headings: [Heading] {
+        blocks.flatMap { block -> [Heading] in
+            guard case .prose(let source) = block.content else { return [] }
+            return ProseMarkup(source).lines.compactMap { line in
+                let level: Int
+                switch line.format {
+                case .title: level = 1
+                case .heading: level = 2
+                case .subheading: level = 3
+                default: return nil
+                }
+                let title = line.body.map(\.text).joined().trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !title.isEmpty else { return nil }
+                let range = NSRange(location: line.raw.location + line.prefix.utf16.count, length: 0)
+                return Heading(block: block.id, range: range, title: title, level: level)
+            }
+        }
+    }
+
     func matches(_ query: String) -> [(block: UUID, range: NSRange, preview: String)] {
         guard !query.isEmpty else { return [] }
         var matches: [(UUID, NSRange, String)] = []

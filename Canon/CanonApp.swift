@@ -11,21 +11,18 @@ struct CanonApp: App {
 }
 
 enum NotebookCommand: CaseIterable {
-    case newNote, find, bold, italic, underline, fence, undo, redo, duplicate, settings, cancel
+    case newNote, find, actions, fence, undo, redo, duplicate, settings
 
     var title: String {
         switch self {
         case .newNote: "New note"
         case .find: "Find in note"
-        case .bold: "Bold"
-        case .italic: "Italic"
-        case .underline: "Underline"
+        case .actions: "Note actions"
         case .fence: "Insert code block"
         case .undo: "Undo"
         case .redo: "Redo"
         case .duplicate: "Duplicate note"
         case .settings: "Settings"
-        case .cancel: "Cancel"
         }
     }
 
@@ -33,7 +30,7 @@ enum NotebookCommand: CaseIterable {
         switch self {
         case .newNote: "n"
         case .find: "f"
-        case .bold, .italic, .underline, .cancel: nil
+        case .actions: nil
         case .fence: "k"
         case .undo, .redo: "z"
         case .duplicate: "d"
@@ -44,7 +41,6 @@ enum NotebookCommand: CaseIterable {
     var modifiers: UIKeyModifierFlags {
         switch self {
         case .redo: [.command, .shift]
-        case .cancel: []
         default: .command
         }
     }
@@ -54,14 +50,6 @@ enum NotebookCommand: CaseIterable {
         return (self == .redo ? "⌘⇧" : "⌘") + input.uppercased()
     }
 
-    var formatting: NoteFormatting? {
-        switch self {
-        case .bold: .bold
-        case .italic: .italic
-        case .underline: .underline
-        default: nil
-        }
-    }
 }
 
 @MainActor
@@ -127,7 +115,6 @@ final class EditorLink: ObservableObject {
 struct NotebookSurface: UIViewControllerRepresentable {
     let note: SavedNote
     let settings: EditorSettings
-    let isDrawerVisible: Bool
     let isEditorVisible: Bool
     let link: EditorLink
     let onChange: (MarkdownNote) -> Void
@@ -140,7 +127,7 @@ struct NotebookSurface: UIViewControllerRepresentable {
         link.controller = controller
         controller.blockWasDeleted = onDeletion
         controller.onCommand = onCommand
-        controller.shortcutContext = isEditorVisible ? (isDrawerVisible ? .menu : .editor) : .hidden
+        controller.shortcutsEnabled = isEditorVisible
         return controller
     }
 
@@ -148,8 +135,8 @@ struct NotebookSurface: UIViewControllerRepresentable {
         link.controller = controller
         controller.blockWasDeleted = onDeletion
         controller.onCommand = onCommand
-        controller.shortcutContext = isEditorVisible ? (isDrawerVisible ? .menu : .editor) : .hidden
-        controller.view.accessibilityElementsHidden = isDrawerVisible
+        controller.shortcutsEnabled = isEditorVisible
+        controller.view.accessibilityElementsHidden = !isEditorVisible
         controller.applySettings(settings)
     }
 }
