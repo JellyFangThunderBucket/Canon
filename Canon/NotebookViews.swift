@@ -333,7 +333,8 @@ struct Notebook: View {
     }
 
     private func noteSummary(_ item: SavedNote, selected: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        let preview = item.preview
+        return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 8) {
                 if item.pinned && item.trashed == nil {
                     Image(systemName: "pin.fill").font(.caption)
@@ -347,10 +348,11 @@ struct Notebook: View {
                     .fixedSize()
                     .foregroundStyle(Color(uiColor: Ink.markup))
             }
-            if !item.preview.isEmpty {
-                Text(item.preview).font(.subheadline).lineLimit(2)
-                    .foregroundStyle(Color(uiColor: Ink.markup))
-            }
+            Text(verbatim: preview.isEmpty ? " " : preview)
+                .font(.subheadline)
+                .lineLimit(2, reservesSpace: true)
+                .foregroundStyle(Color(uiColor: Ink.markup))
+                .accessibilityHidden(preview.isEmpty)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 13)
