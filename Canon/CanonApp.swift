@@ -10,6 +10,63 @@ struct CanonApp: App {
     }
 }
 
+enum NotebookCommand: CaseIterable {
+    case newNote, find, bold, italic, underline, fence, undo, redo, duplicate, settings, cancel
+
+    var title: String {
+        switch self {
+        case .newNote: "New note"
+        case .find: "Find in note"
+        case .bold: "Bold"
+        case .italic: "Italic"
+        case .underline: "Underline"
+        case .fence: "Insert code block"
+        case .undo: "Undo"
+        case .redo: "Redo"
+        case .duplicate: "Duplicate note"
+        case .settings: "Settings"
+        case .cancel: "Cancel"
+        }
+    }
+
+    var input: String {
+        switch self {
+        case .newNote: "n"
+        case .find: "f"
+        case .bold: "b"
+        case .italic: "i"
+        case .underline: "u"
+        case .fence: "k"
+        case .undo, .redo: "z"
+        case .duplicate: "d"
+        case .settings: ","
+        case .cancel: UIKeyCommand.inputEscape
+        }
+    }
+
+    var modifiers: UIKeyModifierFlags {
+        switch self {
+        case .redo: [.command, .shift]
+        case .cancel: []
+        default: .command
+        }
+    }
+
+    var shortcut: String {
+        if self == .cancel { return "Esc" }
+        return (self == .redo ? "⌘⇧" : "⌘") + input.uppercased()
+    }
+
+    var formatting: NoteFormatting? {
+        switch self {
+        case .bold: .bold
+        case .italic: .italic
+        case .underline: .underline
+        default: nil
+        }
+    }
+}
+
 @MainActor
 final class NotebookStore: ObservableObject {
     @Published private(set) var data = NotebookData()
@@ -67,26 +124,34 @@ final class NotebookStore: ObservableObject {
 final class EditorLink: ObservableObject {
     weak var controller: NotebookController?
     var suspended: (note: UUID, position: NotebookController.EditorBookmark)?
+    var positions: [UUID: NotebookController.ViewPosition] = [:]
 }
 
 struct NotebookSurface: UIViewControllerRepresentable {
     let note: SavedNote
     let settings: EditorSettings
     let isDrawerVisible: Bool
+    let isEditorVisible: Bool
     let link: EditorLink
     let onChange: (MarkdownNote) -> Void
     let onDeletion: (@escaping () -> Void) -> Void
+    let onCommand: (NotebookCommand) -> Void
 
     func makeUIViewController(context: Context) -> NotebookController {
         let controller = NotebookController(document: note.document, settings: settings, onChange: onChange)
+        controller.startingPosition = link.positions[note.id]
         link.controller = controller
         controller.blockWasDeleted = onDeletion
+        controller.onCommand = onCommand
+        controller.shortcutContext = isEditorVisible ? (isDrawerVisible ? .menu : .editor) : .hidden
         return controller
     }
 
     func updateUIViewController(_ controller: NotebookController, context: Context) {
         link.controller = controller
         controller.blockWasDeleted = onDeletion
+        controller.onCommand = onCommand
+        controller.shortcutContext = isEditorVisible ? (isDrawerVisible ? .menu : .editor) : .hidden
         controller.view.accessibilityElementsHidden = isDrawerVisible
         controller.applySettings(settings)
     }

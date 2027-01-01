@@ -107,6 +107,28 @@ final class NotebookDataTests: XCTestCase {
         XCTAssertThrowsError(try NotebookData.decode(invalid.encoded()))
     }
 
+    func testLibrarySortingAndPermanentDeletionProtectsLiveNotes() throws {
+        var library = NotebookData()
+        let pinned = library.newNote(source: "Pinned")
+        library.notes[0].pinned = true
+        library.notes[0].modified = .distantPast
+        let recent = library.newNote(source: "Latest edit")
+        let older = library.newNote(source: "Opened most recently")
+        library.notes[2].modified = Date(timeIntervalSince1970: 100)
+        XCTAssertEqual(library.matching(.all).map(\.id), [pinned, recent, older])
+        let discarded = (0..<4).map { library.newNote(source: "Disposable note \($0)") }
+        for id in discarded { library.trash(id) }
+        for id in discarded.prefix(2) { library.permanentlyDelete(id) }
+        library.permanentlyDelete(pinned)
+        XCTAssertEqual(Set(library.matching(.trash).map(\.id)), Set(discarded.suffix(2)))
+        library.restore(discarded[2])
+        library.emptyTrash()
+        library.emptyTrash()
+        XCTAssertTrue(library.matching(.trash).isEmpty)
+        XCTAssertEqual(Set(library.notes.map(\.id)), Set([pinned, recent, older, discarded[2]]))
+        XCTAssertEqual(try NotebookData.decode(library.encoded()), library)
+    }
+
     func testBlockDuplicationDeletionAndExactCopyText() throws {
         let document = MarkdownNote("Above\n```sh\n\tpwd  \n```\nBelow")
         let block = document.blocks[1]

@@ -9,25 +9,37 @@ enum Ink {
         }
     }
 
-    static let paper = color(0xFBF9F1, 0x1C1A19)
-    static let surface = color(0xF5F0E7, 0x252122)
-    static let codePaper = color(0xF2EDE5, 0x292426)
-    static let border = color(0xDDD4C9, 0x483F40)
-    static let text = color(0x292321, 0xF1EAE4)
-    static let accent = color(0x702632, 0xF1A0B0)
-    static let markup = color(0x756762, 0xBAABA7)
-    static let keyword = color(0x702632, 0xF3A1C0)
+    static let paper = color(0xFAF9F6, 0x1C1A19)
+    static let surface = color(0xF0EEE8, 0x252122)
+    static let codePaper = color(0xF0EEE8, 0x292426)
+    static let border = color(0xE5E5E0, 0x483F40)
+    static let text = color(0x252525, 0xF1EAE4)
+    static let accent = color(0x802039, 0xF1A0B0)
+    static let markup = color(0x777770, 0xBAABA7)
+    static let destructive = color(0xA42C32, 0xF4A3A6)
+    static let keyword = color(0x802039, 0xF3A1C0)
     static let literal = color(0x884121, 0xF4B28D)
     static let number = color(0x315789, 0xA2C7F1)
 
     static func body(_ settings: EditorSettings) -> UIFont {
-        UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: settings.textSize))
+        UIFontMetrics(forTextStyle: .body).scaledFont(
+            for: UIFont(name: "AvenirNext-Regular", size: settings.textSize) ?? .systemFont(ofSize: settings.textSize)
+        )
     }
 
     static func code(_ settings: EditorSettings) -> UIFont {
         UIFontMetrics(forTextStyle: .body).scaledFont(
-            for: .monospacedSystemFont(ofSize: settings.codeSize, weight: .regular)
+            for: mono(size: settings.codeSize)
         )
+    }
+
+    static func mono(size: CGFloat) -> UIFont {
+        UIFont(name: "Menlo-Regular", size: size) ?? .monospacedSystemFont(ofSize: size, weight: .regular)
+    }
+
+    static func menuFont(compatibleWith traits: UITraitCollection) -> UIFont {
+        let base = UIFont(name: "GillSans", size: 17) ?? .systemFont(ofSize: 17)
+        return UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: base, compatibleWith: traits)
     }
 
     static let languageNames = [
@@ -47,6 +59,7 @@ enum Ink {
     static func codeAttributes(_ source: String, language: String, settings: EditorSettings) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 2
+        paragraph.lineBreakMode = settings.wrapCode ? .byCharWrapping : .byWordWrapping
         paragraph.defaultTabInterval = ceil(code(settings).pointSize * 0.603 * 4)
         paragraph.tabStops = []
         let result = NSMutableAttributedString(string: source, attributes: [
@@ -120,7 +133,8 @@ enum ProseInk {
             switch line.format {
             case .title, .heading, .subheading:
                 let increase: Double = line.format == .title ? 9 : line.format == .heading ? 5 : 2
-                let font = UIFont.systemFont(ofSize: settings.textSize + increase, weight: .semibold)
+                let size = settings.textSize + increase
+                let font = UIFont(name: "Baskerville-SemiBold", size: size) ?? .systemFont(ofSize: size, weight: .semibold)
                 base = UIFontMetrics(forTextStyle: .title2).scaledFont(for: font)
                 result.addAttribute(.font, value: base, range: line.display)
             case .blockquote, .bulletedList, .numberedList, .checklist:
