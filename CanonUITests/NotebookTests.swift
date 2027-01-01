@@ -5,6 +5,42 @@ final class NotebookTests: XCTestCase {
         continueAfterFailure = false
     }
 
+    func testLibraryReservesTwoPreviewLinesForEveryNote() {
+        let app = XCUIApplication()
+        app.launchEnvironment["CANON_TEST_NOTE_ID"] = UUID().uuidString
+        app.launchEnvironment["CANON_TEST_LEGACY_MARKDOWN"] =
+            "This note has a longer preview. The preview fills two lines, but the row height matches a short note or one that hasn’t been written yet."
+        app.launch()
+
+        let library = app.buttons["noteLibrary"]
+        let newNote = app.buttons["libraryNewNote"]
+        let rows = app.buttons.matching(identifier: "noteRow-Untitled")
+        XCTAssertTrue(library.waitForExistence(timeout: 8))
+        library.tap()
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
+        let referenceHeight = rows.firstMatch.frame.height
+
+        newNote.tap()
+        let prose = app.textViews["proseEditor"]
+        XCTAssertTrue(prose.waitForExistence(timeout: 5))
+        let keyboardIntroduction = app.buttons["Continue"]
+        if keyboardIntroduction.exists { keyboardIntroduction.tap() }
+        prose.typeText("Short note.")
+        XCTAssertEqual(prose.value as? String, "Short note.")
+        library.tap()
+
+        newNote.tap()
+        XCTAssertTrue(prose.waitForExistence(timeout: 5))
+        library.tap()
+
+        XCTAssertTrue(rows.element(boundBy: 2).waitForExistence(timeout: 5))
+        XCTAssertEqual(rows.count, 3)
+        for row in rows.allElementsBoundByIndex {
+            XCTAssertEqual(row.frame.height, referenceHeight, accuracy: 0.5)
+        }
+        record("Even note rows")
+    }
+
     func testFenceTypingCopyReturnAndRelaunch() {
         let app = XCUIApplication()
         app.launchEnvironment["CANON_TEST_NOTE_ID"] = UUID().uuidString

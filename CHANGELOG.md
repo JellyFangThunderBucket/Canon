@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- Reserved two preview lines in every note row so spacing stays consistent for short and empty notes.
+
 ## 0.1.4
 
 - Made Notes the home for search, folders, Trash, Settings, and one Recently opened filter.
