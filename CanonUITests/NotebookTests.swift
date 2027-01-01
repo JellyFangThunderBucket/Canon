@@ -304,16 +304,20 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(delete.firstMatch.waitForExistence(timeout: 5))
         XCTAssertEqual(delete.count, 4)
         record("Trash library")
+        let confirm = app.buttons["confirmTrashDeletion"]
         for remaining in [3, 2] {
             delete.firstMatch.tap()
-            app.alerts.buttons["Delete permanently"].tap()
+            XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+            confirm.tap()
+            XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
             XCTAssertEqual(delete.count, remaining)
         }
         app.buttons["Empty Trash"].tap()
-        app.alerts.buttons["Cancel"].tap()
+        app.buttons["cancelTrashDeletion"].tap()
         XCTAssertEqual(delete.count, 2)
         app.buttons["Empty Trash"].tap()
-        app.alerts.buttons["Empty Trash"].tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
         XCTAssertTrue(app.staticTexts["Trash is empty."].waitForExistence(timeout: 5))
         app.buttons["returnToEditor"].tap()
         XCTAssertEqual(app.textViews["proseEditor"].value as? String, "Keep this note")
@@ -383,16 +387,14 @@ final class NotebookTests: XCTestCase {
         XCTAssertTrue(prose.waitForExistence(timeout: 8))
         app.typeKey("n", modifierFlags: .command)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6))
-        XCTAssertTrue(app.buttons["formatText"].waitForExistence(timeout: 5))
         let continueTyping = app.buttons["Continue"]
         if continueTyping.exists { continueTyping.tap() }
 
-        app.typeKey("b", modifierFlags: .command)
-        prose.typeText("Bold")
+        prose.typeText("Draft")
         app.typeKey("z", modifierFlags: .command)
-        XCTAssertNotEqual(prose.value as? String, "Bold")
+        XCTAssertNotEqual(prose.value as? String, "Draft")
         app.typeKey("z", modifierFlags: [.command, .shift])
-        XCTAssertEqual(prose.value as? String, "Bold")
+        XCTAssertEqual(prose.value as? String, "Draft")
 
         app.typeKey("k", modifierFlags: .command)
         XCTAssertTrue(app.textViews["codeEditor"].waitForExistence(timeout: 5))
@@ -412,8 +414,7 @@ final class NotebookTests: XCTestCase {
         app.buttons["Markdown source"].tap()
         let source = app.textViews["markdownSource"]
         XCTAssertTrue(source.waitForExistence(timeout: 5))
-        let markdown = source.value as? String ?? ""
-        XCTAssertTrue(markdown.contains("**Bold**"), "Expected a bold Markdown span, got \(markdown.debugDescription)")
+        XCTAssertEqual(source.value as? String, "Draft\n```\n```\n")
     }
     private func commitName(_ value: String, replacing old: String = "", in app: XCUIApplication) {
         let input = app.textFields["nameEntry"]

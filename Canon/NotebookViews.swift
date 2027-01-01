@@ -10,9 +10,29 @@ struct Notebook: View {
         case code, find, move, info
     }
 
-    private struct TrashConfirmation: Identifiable {
-        let id = UUID()
-        let note: SavedNote?
+    private enum TrashConfirmation {
+        case note(SavedNote), empty
+
+        var title: String {
+            switch self {
+            case .note: "Delete permanently?"
+            case .empty: "Empty Trash?"
+            }
+        }
+
+        var message: String {
+            switch self {
+            case .note(let note): "Delete “\(note.title)” from Trash?"
+            case .empty: "Permanently delete all notes in Trash?"
+            }
+        }
+
+        var action: String {
+            switch self {
+            case .note: "Delete permanently"
+            case .empty: "Empty Trash"
+            }
+        }
     }
 
     private struct MenuAnchors: PreferenceKey {
@@ -71,12 +91,15 @@ struct Notebook: View {
                     pageContent(page)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         .background(Color(uiColor: Ink.paper))
-                        .accessibilityHidden(drawer != nil)
-                        .allowsHitTesting(drawer == nil)
+                        .accessibilityHidden(drawer != nil || confirmingDelete != nil)
+                        .allowsHitTesting(drawer == nil && confirmingDelete == nil)
                 }
 
                 if let drawer {
                     menuLayer(drawer, in: geometry.size)
+                }
+                if let confirmingDelete {
+                    trashConfirmation(confirmingDelete)
                 }
             }
             .overlay(alignment: .bottom) {
@@ -201,7 +224,7 @@ struct Notebook: View {
 
             if filter == .trash {
                 ActionRow("Empty Trash", destructive: true) {
-                    confirmingDelete = TrashConfirmation(note: nil)
+                    confirmingDelete = .empty
                 }
                 .disabled(items.isEmpty)
             } else {
@@ -228,22 +251,45 @@ struct Notebook: View {
             .accessibilityIdentifier("noteLibraryList")
             .scrollDismissesKeyboard(.interactively)
         }
-        .alert(item: $confirmingDelete, content: trashAlert)
     }
 
-    private func trashAlert(_ request: TrashConfirmation) -> Alert {
-        if let target = request.note {
-            return Alert(title: Text("Delete permanently?"), message: Text("Delete “\(target.title)” from Trash?"),
-                         primaryButton: .destructive(Text("Delete permanently")) {
-                             store.change { $0.permanentlyDelete(target.id) }
-                             editor.positions.removeValue(forKey: target.id)
-                         }, secondaryButton: .cancel())
+    private func trashConfirmation(_ request: TrashConfirmation) -> some View {
+        ZStack {
+            Color.black.opacity(0.24).ignoresSafeArea().accessibilityHidden(true)
+                .onTapGesture { confirmingDelete = nil }
+            menuCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(request.title).font(.custom("Baskerville-SemiBold", size: 22, relativeTo: .title2))
+                        .accessibilityAddTraits(.isHeader)
+                    Text(request.message).font(.subheadline)
+                        .foregroundStyle(Color(uiColor: Ink.markup))
+                    HStack(spacing: 4) {
+                        Spacer(minLength: 0)
+                        Button("Cancel") { confirmingDelete = nil }
+                            .accessibilityIdentifier("cancelTrashDeletion")
+                        Button(request.action, role: .destructive) { deleteConfirmed(request) }
+                            .accessibilityIdentifier("confirmTrashDeletion")
+                    }
+                    .buttonStyle(RectangularButton())
+                }
+                .padding(16)
+            }
+            .frame(maxWidth: 340)
+            .padding(.horizontal, 16)
+            .accessibilityElement(children: .contain)
         }
-        return Alert(title: Text("Empty Trash?"), message: Text("Permanently delete all notes in Trash?"),
-                     primaryButton: .destructive(Text("Empty Trash")) {
-                         for item in store.data.matching(.trash) { editor.positions.removeValue(forKey: item.id) }
-                         store.change { $0.emptyTrash() }
-                     }, secondaryButton: .cancel())
+    }
+
+    private func deleteConfirmed(_ request: TrashConfirmation) {
+        confirmingDelete = nil
+        switch request {
+        case .note(let target):
+            store.change { $0.permanentlyDelete(target.id) }
+            editor.positions.removeValue(forKey: target.id)
+        case .empty:
+            for item in store.data.matching(.trash) { editor.positions.removeValue(forKey: item.id) }
+            store.change { $0.emptyTrash() }
+        }
     }
 
     private func menuLayer(_ side: Drawer, in size: CGSize) -> some View {
@@ -437,7 +483,7 @@ struct Notebook: View {
                 }
                 .accessibilityIdentifier("restoreNote")
                 Button("Delete permanently", role: .destructive) {
-                    confirmingDelete = TrashConfirmation(note: item)
+                    confirmingDelete = .note(item)
                 }
                 .accessibilityIdentifier("deleteTrashedNote")
             }

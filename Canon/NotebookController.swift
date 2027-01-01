@@ -9,7 +9,6 @@ private final class WritingView: UITextView {
     var pendingCaret: Int?
     var committedDisplay: String?
     var removeWhenEmpty: (() -> Bool)?
-    var formatFromKeyboard: ((NoteFormatting) -> Void)?
     var settings: EditorSettings
     var widthChanged: (() -> Void)?
     private var previousWidth: CGFloat = 0
@@ -55,37 +54,6 @@ private final class WritingView: UITextView {
             spellCheckingType = settings.spelling ? .yes : .no
             autocapitalizationType = settings.capitalization ? .sentences : .none
         }
-    }
-
-    override var keyCommands: [UIKeyCommand]? {
-        let systemCommands = super.keyCommands ?? []
-        guard !isCode else { return systemCommands }
-        let formats = NotebookCommand.allCases.filter { $0.formatting != nil }
-        let shortcuts = formats.compactMap { command -> UIKeyCommand? in
-            guard let input = command.input else { return nil }
-            let shortcut = UIKeyCommand(input: input, modifierFlags: command.modifiers,
-                                        action: #selector(applyKeyboardFormat(_:)))
-            shortcut.discoverabilityTitle = command.title
-            shortcut.wantsPriorityOverSystemBehavior = true
-            return shortcut
-        }
-        return shortcuts + systemCommands.filter { systemCommand in
-            !shortcuts.contains { $0.input == systemCommand.input && $0.modifierFlags == systemCommand.modifierFlags }
-        }
-    }
-
-    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        if action == #selector(applyKeyboardFormat(_:)) {
-            return !isCode && isFirstResponder && markedTextRange == nil
-        }
-        return super.canPerformAction(action, withSender: sender)
-    }
-
-    @objc private func applyKeyboardFormat(_ shortcut: UIKeyCommand) {
-        guard !isCode, markedTextRange == nil, let format = NotebookCommand.allCases.first(where: {
-            $0.input == shortcut.input && $0.modifiers == shortcut.modifierFlags
-        })?.formatting else { return }
-        formatFromKeyboard?(format)
     }
 
     override func paste(_ sender: Any?) {
@@ -373,7 +341,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
     override var keyCommands: [UIKeyCommand]? {
         guard shortcutContext != .hidden else { return nil }
         return NotebookCommand.allCases.compactMap { command in
-            guard command.formatting == nil, let input = command.input else { return nil }
+            guard let input = command.input else { return nil }
             let key = UIKeyCommand(input: input, modifierFlags: command.modifiers,
                                    action: #selector(performKey(_:)))
             key.discoverabilityTitle = commandTitle(command)
@@ -468,10 +436,6 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
         if case .code = block.content { isCode = true } else { isCode = false }
         let editor = WritingView(id: block.id, isCode: isCode, settings: settings)
         editor.delegate = self
-        editor.formatFromKeyboard = { [weak self, weak editor] format in
-            guard let self, let editor, self.activeEditor === editor else { return }
-            self.applyFormatting(format)
-        }
         editor.inputAccessoryView = settings.toolbar ? toolbar(forCode: isCode) : nil
         editor.removeWhenEmpty = { [weak self] in self?.removeCode(block.id) ?? false }
         editor.widthChanged = { [weak self, weak editor] in

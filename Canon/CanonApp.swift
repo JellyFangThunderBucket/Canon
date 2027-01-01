@@ -33,14 +33,11 @@ enum NotebookCommand: CaseIterable {
         switch self {
         case .newNote: "n"
         case .find: "f"
-        case .bold: "b"
-        case .italic: "i"
-        case .underline: "u"
+        case .bold, .italic, .underline, .cancel: nil
         case .fence: "k"
         case .undo, .redo: "z"
         case .duplicate: "d"
         case .settings: ","
-        case .cancel: nil
         }
     }
 
