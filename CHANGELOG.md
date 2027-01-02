@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6
+
+- Added three writing vats with their own currents, writing prompts, and colors that deepen as you scroll.
+- Start writing at any depth, switch to plain paper, or pause the current. Kanōn remembers your vat and motion preference on the device and respects Reduce Motion.
+
 ## 0.1.5
 
 - Reserved two preview lines in every note row so spacing stays consistent for short and empty notes.

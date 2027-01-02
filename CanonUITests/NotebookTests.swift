@@ -5,6 +5,60 @@ final class NotebookTests: XCTestCase {
         continueAfterFailure = false
     }
 
+    func testWritingVatDescentAndEditingSurviveRelaunch() {
+        let app = XCUIApplication()
+        app.launchEnvironment["CANON_TEST_NOTE_ID"] = UUID().uuidString
+        app.launchEnvironment["CANON_TEST_LEGACY_MARKDOWN"] =
+            "First line.\n\n```swift\nlet count = 1\n```"
+        app.launch()
+
+        let vats = app.buttons["writingVats"]
+        XCTAssertTrue(vats.waitForExistence(timeout: 8))
+        vats.tap()
+        let indigo = app.buttons["vat-indigo"]
+        XCTAssertTrue(indigo.waitForExistence(timeout: 5))
+        indigo.tap()
+        record("Vat surface")
+        let depth = app.staticTexts["vatDepth"]
+        XCTAssertEqual(depth.label, "Depth 0%")
+        app.swipeUp()
+        let dove = NSPredicate(format: "label != %@", "Depth 0%")
+        expectation(for: dove, evaluatedWith: depth)
+        waitForExpectations(timeout: 5)
+        record("Indigo descent")
+
+        let motion = app.buttons["vatMotion"]
+        let canPause = motion.exists
+        if canPause {
+            if motion.label == "Resume motion" { motion.tap() }
+            motion.tap()
+            XCTAssertEqual(motion.label, "Resume motion")
+        }
+
+        app.buttons["writeInVat"].tap()
+        XCTAssertEqual(vats.value as? String, "Indigo")
+        let prose = app.textViews.matching(identifier: "proseEditor").firstMatch
+        XCTAssertTrue(prose.waitForExistence(timeout: 5))
+        prose.tap()
+        let keyboardIntroduction = app.buttons["Continue"]
+        if keyboardIntroduction.exists { keyboardIntroduction.tap() }
+        prose.typeText("A thought.")
+        XCTAssertTrue((prose.value as? String)?.contains("A thought.") == true)
+        XCTAssertEqual(app.textViews["codeEditor"].value as? String, "let count = 1")
+        record("Writing in Indigo")
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(vats.waitForExistence(timeout: 8))
+        XCTAssertEqual(vats.value as? String, "Indigo")
+        XCTAssertTrue((prose.value as? String)?.contains("A thought.") == true)
+        vats.tap()
+        if canPause { XCTAssertEqual(motion.label, "Resume motion") }
+        app.buttons["usePlainPaper"].tap()
+        XCTAssertEqual(vats.value as? String, "Paper")
+        XCTAssertEqual(app.textViews["codeEditor"].value as? String, "let count = 1")
+    }
+
     func testLibraryReservesTwoPreviewLinesForEveryNote() {
         let app = XCUIApplication()
         app.launchEnvironment["CANON_TEST_NOTE_ID"] = UUID().uuidString

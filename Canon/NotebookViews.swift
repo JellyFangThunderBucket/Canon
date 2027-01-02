@@ -3,7 +3,7 @@ import UIKit
 
 @MainActor
 struct Notebook: View {
-    private enum Page: Equatable { case library, settings, source }
+    private enum Page: Equatable { case library, settings, source, vats }
 
     private enum Panel: Equatable {
         case browse, actions, find, outline, share, move, details, name(Naming)
@@ -60,6 +60,9 @@ struct Notebook: View {
 
     @StateObject private var store = NotebookStore()
     @StateObject private var editor = EditorLink()
+    @AppStorage("kanon.writingVat") private var writingVat = WritingVat.paper
+    @AppStorage("kanon.vatDepth") private var vatDepth = 0.0
+    @AppStorage("kanon.vatMotion") private var vatMotion = true
     @State private var page: Page?
     @State private var previousPage: Page?
     @State private var filter = NoteFilter.all
@@ -126,7 +129,8 @@ struct Notebook: View {
             navigation
             if let note {
                 NotebookSurface(note: note, settings: store.data.settings,
-                                isEditorVisible: page == nil && !panelPresented, link: editor,
+                                isEditorVisible: page == nil && !panelPresented,
+                                showsVat: writingVat != .paper, link: editor,
                                 onChange: { document in
                                     dismissUndoNotice()
                                     store.edit(note.id) { $0.document = document }
@@ -136,6 +140,27 @@ struct Notebook: View {
             } else {
                 ContentUnavailableView("No open note", systemImage: "note.text")
                     .frame(maxHeight: .infinity)
+            }
+        }
+        .background {
+            if page == nil && writingVat != .paper {
+                let paper = Color(uiColor: Ink.paper)
+                VatCurrent(vat: writingVat, depth: WritingVat.normalizedDepth(vatDepth),
+                           moving: vatMotion && !panelPresented)
+                    .overlay {
+                        LinearGradient(
+                            stops: [
+                                .init(color: paper.opacity(0.32), location: 0),
+                                .init(color: paper.opacity(0.80), location: 0.07),
+                                .init(color: paper.opacity(0.80), location: 0.93),
+                                .init(color: paper.opacity(0.32), location: 1)
+                            ],
+                            startPoint: .leading, endPoint: .trailing
+                        )
+                    }
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
         }
     }
@@ -158,6 +183,9 @@ struct Notebook: View {
                 .buttonStyle(RectangularButton())
                 .accessibilityIdentifier("noteLibrary")
                 Spacer(minLength: 0)
+                iconButton("Writing vats", icon: "water.waves", id: "writingVats") { showPage(.vats) }
+                    .foregroundStyle(Color(uiColor: writingVat == .paper ? Ink.text : Ink.accent))
+                    .accessibilityValue(writingVat.title)
                 if note != nil {
                     iconButton("Note actions", icon: "ellipsis", id: "actionsDrawer") { openPanel(.actions) }
                 }
@@ -188,6 +216,12 @@ struct Notebook: View {
         switch page {
         case .library: libraryPage
         case .settings: NotebookSettings(store: store, close: dismissPage)
+        case .vats:
+            VatExplorer(selected: writingVat, moving: $vatMotion, write: { vat, depth in
+                writingVat = vat
+                vatDepth = depth
+                dismissPage()
+            }, close: dismissPage)
         case .source:
             MarkdownSourcePanel(source: note?.document.markdown ?? "") { draft in
                 if let draft { editor.controller?.replaceSource(draft) }
