@@ -53,10 +53,25 @@ final class NotebookTests: XCTestCase {
         XCTAssertEqual(vats.value as? String, "Indigo")
         XCTAssertTrue((prose.value as? String)?.contains("A thought.") == true)
         vats.tap()
-        if canPause { XCTAssertEqual(motion.label, "Resume motion") }
+        if canPause {
+            XCTAssertEqual(motion.label, "Resume motion")
+            motion.tap()
+        }
         app.buttons["usePlainPaper"].tap()
         XCTAssertEqual(vats.value as? String, "Paper")
         XCTAssertEqual(app.textViews["codeEditor"].value as? String, "let count = 1")
+
+        app.buttons["actionsDrawer"].tap()
+        let trash = app.buttons["Move to Trash"]
+        XCTAssertTrue(trash.waitForExistence(timeout: 5))
+        trash.tap()
+        XCTAssertTrue(app.staticTexts["No open note"].waitForExistence(timeout: 5))
+        vats.tap()
+        app.buttons["writeInVat"].tap()
+        XCTAssertTrue(prose.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.textViews["codeEditor"].exists)
+        vats.tap()
+        app.buttons["usePlainPaper"].tap()
     }
 
     func testLibraryReservesTwoPreviewLinesForEveryNote() {

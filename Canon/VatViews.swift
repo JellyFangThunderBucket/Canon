@@ -216,13 +216,15 @@ struct VatCurrent: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @State private var elapsed = 0.0
+    @State private var startedAt: Date?
 
     var body: some View {
         let pigment = vat.color(at: depth)
         let active = moving && !reduceMotion && scenePhase == .active
         TimelineView(.animation(minimumInterval: 1.0 / 24, paused: !active)) { frame in
             Canvas { context, size in
-                let time = active ? frame.date.timeIntervalSinceReferenceDate : 0
+                let time = elapsed + (startedAt.map { max(0, frame.date.timeIntervalSince($0)) } ?? 0)
                 let speed = vat == .walnut ? 0.038 : 0.070
                 let phase = (time * speed).truncatingRemainder(dividingBy: 2 * .pi)
                 let lift = vat == .weld ? -1.0 : 1.0
@@ -255,6 +257,14 @@ struct VatCurrent: View {
                 let dark: Color = pigment.prefersDarkInk ? .black.opacity(0.23) : .black.opacity(0.28)
                 context.stroke(wisps, with: .color(light), style: StrokeStyle(lineWidth: 2.3, lineCap: .round))
                 context.stroke(threads, with: .color(dark), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
+            }
+        }
+        .onChange(of: active, initial: true) { _, isActive in
+            if isActive {
+                startedAt = .now
+            } else if let startedAt {
+                elapsed += max(0, Date.now.timeIntervalSince(startedAt))
+                self.startedAt = nil
             }
         }
         .background(Color(vat: pigment))

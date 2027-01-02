@@ -220,7 +220,8 @@ struct Notebook: View {
             VatExplorer(selected: writingVat, moving: $vatMotion, write: { vat, depth in
                 writingVat = vat
                 vatDepth = depth
-                dismissPage()
+                if note == nil && vat != .paper { newNote() }
+                else { dismissPage() }
             }, close: dismissPage)
         case .source:
             MarkdownSourcePanel(source: note?.document.markdown ?? "") { draft in
