@@ -25,33 +25,9 @@ struct VatExplorer: View {
         VStack(spacing: 0) {
             header
             GeometryReader { viewport in
-                ScrollView {
-                    VStack(spacing: 0) {
-                        surface.frame(minHeight: viewport.size.height)
-                        ForEach(Array(vat.stages.dropFirst().enumerated()), id: \.offset) { _, stage in
-                            station(stage.title, prompt: stage.prompt, height: viewport.size.height)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .background {
-                        GeometryReader { content in
-                            Color.clear.preference(
-                                key: VatDepthPreference.self,
-                                value: WritingVat.normalizedDepth(
-                                    -content.frame(in: .named("vatDescent")).minY
-                                    / max(1, content.size.height - viewport.size.height)
-                                )
-                            )
-                        }
-                    }
-                }
-                .coordinateSpace(name: "vatDescent")
-                .onPreferenceChange(VatDepthPreference.self) { value in
-                    let stop = (value * 160).rounded() / 160
-                    if stop != depth { depth = stop }
-                }
-                .id(vat)
-                .accessibilityIdentifier("vatDescent")
+                descent(height: viewport.size.height)
+                    .id(vat)
+                    .accessibilityIdentifier("vatDescent")
             }
             footer
         }
@@ -60,6 +36,48 @@ struct VatExplorer: View {
             VatCurrent(vat: vat, depth: depth, moving: moving)
                 .ignoresSafeArea()
         }
+    }
+
+    @ViewBuilder private func descent(height: CGFloat) -> some View {
+        if #available(iOS 18.0, *) {
+            ScrollView {
+                stations(height: height)
+            }
+            .onScrollGeometryChange(for: Double.self) { geometry in
+                let offset = geometry.contentOffset.y + geometry.contentInsets.top
+                let total = geometry.contentSize.height - geometry.containerSize.height
+                    + geometry.contentInsets.top + geometry.contentInsets.bottom
+                return Self.depthStep(offset: offset, travel: total)
+            } action: { _, step in
+                depth = step
+            }
+        } else {
+            ScrollView {
+                stations(height: height)
+                    .onGeometryChange(for: Double.self) { content in
+                        let frame = content.frame(in: .named("vatDescent"))
+                        return Self.depthStep(offset: -frame.minY, travel: content.size.height - height)
+                    } action: { step in
+                        depth = step
+                    }
+            }
+            .coordinateSpace(name: "vatDescent")
+        }
+    }
+
+    private func stations(height: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            surface.frame(minHeight: height)
+            ForEach(Array(vat.stages.dropFirst().enumerated()), id: \.offset) { _, stage in
+                station(stage.title, prompt: stage.prompt, height: height)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    nonisolated private static func depthStep(offset: CGFloat, travel: CGFloat) -> Double {
+        let fraction = WritingVat.normalizedDepth(Double(offset / max(1, travel)))
+        return (fraction * 160).rounded() / 160
     }
 
     private var header: some View {
@@ -198,14 +216,6 @@ struct VatExplorer: View {
         .padding(.top, 10)
         .frame(maxWidth: .infinity)
         .overlay(alignment: .top) { ink.opacity(0.24).frame(height: 1) }
-    }
-}
-
-private struct VatDepthPreference: PreferenceKey {
-    static let defaultValue = 0.0
-
-    static func reduce(value: inout Double, nextValue: () -> Double) {
-        value = nextValue()
     }
 }
 
