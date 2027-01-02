@@ -25,33 +25,9 @@ struct VatExplorer: View {
         VStack(spacing: 0) {
             header
             GeometryReader { viewport in
-                ScrollView {
-                    VStack(spacing: 0) {
-                        surface.frame(minHeight: viewport.size.height)
-                        ForEach(Array(vat.stages.dropFirst().enumerated()), id: \.offset) { _, stage in
-                            station(stage.title, prompt: stage.prompt, height: viewport.size.height)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .background {
-                        GeometryReader { content in
-                            Color.clear.preference(
-                                key: VatDepthPreference.self,
-                                value: WritingVat.normalizedDepth(
-                                    -content.frame(in: .named("vatDescent")).minY
-                                    / max(1, content.size.height - viewport.size.height)
-                                )
-                            )
-                        }
-                    }
-                }
-                .coordinateSpace(name: "vatDescent")
-                .onPreferenceChange(VatDepthPreference.self) { value in
-                    let stop = (value * 160).rounded() / 160
-                    if stop != depth { depth = stop }
-                }
-                .id(vat)
-                .accessibilityIdentifier("vatDescent")
+                descent(height: viewport.size.height)
+                    .id(vat)
+                    .accessibilityIdentifier("vatDescent")
             }
             footer
         }
@@ -60,6 +36,48 @@ struct VatExplorer: View {
             VatCurrent(vat: vat, depth: depth, moving: moving)
                 .ignoresSafeArea()
         }
+    }
+
+    @ViewBuilder private func descent(height: CGFloat) -> some View {
+        if #available(iOS 18.0, *) {
+            ScrollView {
+                stations(height: height)
+            }
+            .onScrollGeometryChange(for: Double.self) { geometry in
+                let offset = geometry.contentOffset.y + geometry.contentInsets.top
+                let total = geometry.contentSize.height - geometry.containerSize.height
+                    + geometry.contentInsets.top + geometry.contentInsets.bottom
+                return Self.depthStep(offset: offset, travel: total)
+            } action: { _, step in
+                depth = step
+            }
+        } else {
+            ScrollView {
+                stations(height: height)
+                    .onGeometryChange(for: Double.self) { content in
+                        let frame = content.frame(in: .named("vatDescent"))
+                        return Self.depthStep(offset: -frame.minY, travel: content.size.height - height)
+                    } action: { step in
+                        depth = step
+                    }
+            }
+            .coordinateSpace(name: "vatDescent")
+        }
+    }
+
+    private func stations(height: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            surface.frame(minHeight: height)
+            ForEach(Array(vat.stages.dropFirst().enumerated()), id: \.offset) { _, stage in
+                station(stage.title, prompt: stage.prompt, height: height)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    nonisolated private static func depthStep(offset: CGFloat, travel: CGFloat) -> Double {
+        let fraction = WritingVat.normalizedDepth(Double(offset / max(1, travel)))
+        return (fraction * 160).rounded() / 160
     }
 
     private var header: some View {
@@ -201,14 +219,6 @@ struct VatExplorer: View {
     }
 }
 
-private struct VatDepthPreference: PreferenceKey {
-    static let defaultValue = 0.0
-
-    static func reduce(value: inout Double, nextValue: () -> Double) {
-        value = nextValue()
-    }
-}
-
 struct VatCurrent: View {
     let vat: WritingVat
     let depth: Double
@@ -216,13 +226,15 @@ struct VatCurrent: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @State private var elapsed = 0.0
+    @State private var startedAt: Date?
 
     var body: some View {
         let pigment = vat.color(at: depth)
         let active = moving && !reduceMotion && scenePhase == .active
         TimelineView(.animation(minimumInterval: 1.0 / 24, paused: !active)) { frame in
             Canvas { context, size in
-                let time = active ? frame.date.timeIntervalSinceReferenceDate : 0
+                let time = elapsed + (startedAt.map { max(0, frame.date.timeIntervalSince($0)) } ?? 0)
                 let speed = vat == .walnut ? 0.038 : 0.070
                 let phase = (time * speed).truncatingRemainder(dividingBy: 2 * .pi)
                 let lift = vat == .weld ? -1.0 : 1.0
@@ -255,6 +267,14 @@ struct VatCurrent: View {
                 let dark: Color = pigment.prefersDarkInk ? .black.opacity(0.23) : .black.opacity(0.28)
                 context.stroke(wisps, with: .color(light), style: StrokeStyle(lineWidth: 2.3, lineCap: .round))
                 context.stroke(threads, with: .color(dark), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
+            }
+        }
+        .onChange(of: active, initial: true) { _, isActive in
+            if isActive {
+                startedAt = .now
+            } else if let startedAt {
+                elapsed += max(0, Date.now.timeIntervalSince(startedAt))
+                self.startedAt = nil
             }
         }
         .background(Color(vat: pigment))
