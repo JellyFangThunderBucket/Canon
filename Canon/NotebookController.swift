@@ -209,6 +209,13 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
     var blockWasDeleted: ((@escaping () -> Void) -> Void)?
     var onCommand: ((NotebookCommand) -> Void)?
     var shortcutsEnabled = true
+    var showsVat = false {
+        didSet {
+            if oldValue != showsVat && isViewLoaded {
+                view.backgroundColor = showsVat ? .clear : Ink.paper
+            }
+        }
+    }
     var startingPosition: ViewPosition?
     private var lastSaved: MarkdownNote
     private var undoHistory: [Snapshot] = []
@@ -263,7 +270,7 @@ final class NotebookController: UIViewController, UITextViewDelegate, UITextFiel
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = Ink.paper
+        view.backgroundColor = showsVat ? .clear : Ink.paper
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.keyboardDismissMode = .interactive
         scroll.alwaysBounceVertical = true

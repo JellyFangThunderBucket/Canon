@@ -116,6 +116,7 @@ struct NotebookSurface: UIViewControllerRepresentable {
     let note: SavedNote
     let settings: EditorSettings
     let isEditorVisible: Bool
+    let showsVat: Bool
     let link: EditorLink
     let onChange: (MarkdownNote) -> Void
     let onDeletion: (@escaping () -> Void) -> Void
@@ -128,6 +129,7 @@ struct NotebookSurface: UIViewControllerRepresentable {
         controller.blockWasDeleted = onDeletion
         controller.onCommand = onCommand
         controller.shortcutsEnabled = isEditorVisible
+        controller.showsVat = showsVat
         return controller
     }
 
@@ -136,6 +138,7 @@ struct NotebookSurface: UIViewControllerRepresentable {
         controller.blockWasDeleted = onDeletion
         controller.onCommand = onCommand
         controller.shortcutsEnabled = isEditorVisible
+        controller.showsVat = showsVat
         controller.view.accessibilityElementsHidden = !isEditorVisible
         controller.applySettings(settings)
     }
